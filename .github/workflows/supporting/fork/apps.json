@@ -1,11 +1,11 @@
 {
   "name": "Dokuha",
   "identifier": "io.github.sfai05.dokuha.source",
-  "sourceURL": "https://raw.githubusercontent.com/sfai05/Aidoku/altstore/apps.json",
+  "sourceURL": "https://raw.githubusercontent.com/sfai05/Dokuha/altstore/apps.json",
   "subtitle": "SideStore & AltStore source for Dokuha (free Apple ID fork of Aidoku)",
-  "description": "SideStore and AltStore source for Dokuha, an open-source fork of Aidoku tailored for free Apple ID sideloading and cross-device sync.\n\nSource code & releases: https://github.com/sfai05/Aidoku",
-  "website": "https://github.com/sfai05/Aidoku",
-  "iconURL": "https://raw.githubusercontent.com/sfai05/Aidoku/main/Aidoku/App/Resources/Assets.xcassets/AppIcon.appiconset/Icon.png",
+  "description": "SideStore and AltStore source for Dokuha, an open-source fork of Aidoku tailored for free Apple ID sideloading and cross-device sync.\n\nSource code & releases: https://github.com/sfai05/Dokuha",
+  "website": "https://github.com/sfai05/Dokuha",
+  "iconURL": "https://raw.githubusercontent.com/sfai05/Dokuha/main/Aidoku/App/Resources/Assets.xcassets/AppIcon.appiconset/Icon.png",
   "tintColor": "1F6BFF",
   "featuredApps": [
     "io.github.sfai05.Dokuha"
@@ -17,7 +17,7 @@
       "developerName": "sfai05 (Fork of Aidoku by Skitty)",
       "subtitle": "Open-source manga reader for iOS and iPadOS (Aidoku fork)",
       "localizedDescription": "Dokuha is an open-source fork of Aidoku built for free Apple ID sideloading via SideStore/AltStore, with self-hostable PocketBase cross-device sync and manga management enhancements. Licensed under GPLv3.",
-      "iconURL": "https://raw.githubusercontent.com/sfai05/Aidoku/main/Aidoku/App/Resources/Assets.xcassets/AppIcon.appiconset/Icon.png",
+      "iconURL": "https://raw.githubusercontent.com/sfai05/Dokuha/main/Aidoku/App/Resources/Assets.xcassets/AppIcon.appiconset/Icon.png",
       "tintColor": "1F6BFF",
       "category": "entertainment",
       "appPermissions": {

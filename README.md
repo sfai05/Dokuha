@@ -71,10 +71,10 @@
 
 1. **SideStore (recommended) or AltStore:** Open **Sources**, tap **+**, and add:
    ```
-   https://raw.githubusercontent.com/sfai05/Aidoku/altstore/apps.json
+   https://raw.githubusercontent.com/sfai05/Dokuha/altstore/apps.json
    ```
    Install **Dokuha** or update in place whenever new builds are published.
-2. **Manual IPA:** Download the latest unsigned `.ipa` from [GitHub Releases](https://github.com/sfai05/Aidoku/releases) and sideload it with SideStore or AltStore.
+2. **Manual IPA:** Download the latest unsigned `.ipa` from [GitHub Releases](https://github.com/sfai05/Dokuha/releases) and sideload it with SideStore or AltStore.
 3. **Build from Source (Free Apple ID):** Copy [`Local.xcconfig.example`](Local.xcconfig.example) to `Local.xcconfig`, set `DEVELOPMENT_TEAM` to your Personal Team ID (plus optional `APP_DISPLAY_NAME`, `APP_ID_PREFIX`, and `APP_ID_SUFFIX` overrides), and build the `Aidoku` scheme in Xcode without modifying `project.pbxproj`.
 4. **Set Up Cross-Device Sync:** Open **Settings → PocketBase Sync**, enter your PocketBase server URL, create the collection with the **One-Time Setup Wizard** (or import [`docs/sync/pb_schema.json`](docs/sync/pb_schema.json) in PocketBase Admin UI `/_/`), and sign in with a regular PocketBase **`users`** account on each device.
 

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (optional; defaults to v<version>-dokuha.<build>)"
+        description: "Release tag (optional; defaults to v<version>.<build>)"
         required: false
         type: string
       build_number:
@@ -116,7 +116,7 @@ jobs:
           elif os.environ["INPUT_TAG"]:
               release_tag = os.environ["INPUT_TAG"]
           else:
-              release_tag = f"v{marketing_version}-dokuha.{os.environ['EXPECTED_BUILD_NUMBER']}"
+              release_tag = f"v{marketing_version}.{os.environ['EXPECTED_BUILD_NUMBER']}"
 
           if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", release_tag):
               raise ValueError(f"Invalid release tag: {release_tag!r}")
