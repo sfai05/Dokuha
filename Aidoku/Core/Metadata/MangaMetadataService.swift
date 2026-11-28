@@ -319,6 +319,29 @@ enum MangaMetadataService {
             throw error
         }
     }
+
+    static func writeCoverImage(
+        _ image: UIImage,
+        documentsDirectory: URL = FileManager.default.documentDirectory
+    ) throws -> (aidokuURLString: String, fileURL: URL) {
+        // Fork: Optimize persisted custom covers before writing to Documents/Covers
+        guard let encoded = CoverImageOptimizer.optimize(image) else {
+            throw MetadataSaveError.coverWriteFailed
+        }
+        let targetDirectory = documentsDirectory.appendingPathComponent("Covers", isDirectory: true)
+        var targetURL = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(encoded.fileExtension)
+        while targetURL.exists {
+            targetURL = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(encoded.fileExtension)
+        }
+        targetDirectory.createDirectory()
+
+        do {
+            try encoded.data.write(to: targetURL, options: .atomic)
+        } catch {
+            throw MetadataSaveError.coverWriteFailed
+        }
+        return ("aidoku-image:///Covers/\(targetURL.lastPathComponent)", targetURL)
+    }
 }
 
 private extension MangaMetadataService {
@@ -343,26 +366,6 @@ private extension MangaMetadataService {
         fields.reduce(into: EditedKeys()) { result, field in
             result.insert(field.editedKey)
         }
-    }
-
-    static func writeCoverImage(_ image: UIImage) throws -> (aidokuURLString: String, fileURL: URL) {
-        // Fork: Optimize persisted custom covers before writing to Documents/Covers
-        guard let encoded = CoverImageOptimizer.optimize(image) else {
-            throw MetadataSaveError.coverWriteFailed
-        }
-        let targetDirectory = FileManager.default.documentDirectory.appendingPathComponent("Covers", isDirectory: true)
-        var targetURL = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(encoded.fileExtension)
-        while targetURL.exists {
-            targetURL = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(encoded.fileExtension)
-        }
-        targetDirectory.createDirectory()
-
-        do {
-            try encoded.data.write(to: targetURL, options: .atomic)
-        } catch {
-            throw MetadataSaveError.coverWriteFailed
-        }
-        return ("aidoku-image:///Covers/\(targetURL.lastPathComponent)", targetURL)
     }
 
     static func persistToCoreData(_ input: CoreDataPersistInput) async throws -> CoreDataPersistOutcome {

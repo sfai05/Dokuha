@@ -17,6 +17,7 @@ struct SettingsView: View {
 
     @State private var searchText: String = ""
     @State private var searchResult: SettingSearchResult?
+    @State private var isCalculatingCoverCacheSize = false
 
     @EnvironmentObject private var path: NavigationCoordinator
 
@@ -218,7 +219,10 @@ extension SettingsView {
                 }
             // Fork: Clear image/cover cache and orphaned local covers while keeping cookies/logins
             case "Advanced.clearCoverCache":
-                Task {
+                guard !isCalculatingCoverCacheSize else { return }
+                isCalculatingCoverCacheSize = true
+                Task { @MainActor in
+                    defer { isCalculatingCoverCacheSize = false }
                     let totalCacheSize = await CoverCacheManager.totalCoverCacheSize()
                     let message = ForkL10n.string("ADVANCED_CLEAR_COVER_CACHE_TEXT")
                         + "\n\n"

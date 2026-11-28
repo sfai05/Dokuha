@@ -116,8 +116,10 @@ private extension CoverImageOptimizer {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = opaque
+        format.preferredRange = .standard
         let renderer = UIGraphicsImageRenderer(size: pixelSize, format: format)
-        return renderer.image { _ in
+        return renderer.image { context in
+            context.cgContext.interpolationQuality = .high
             image.draw(in: CGRect(origin: .zero, size: pixelSize))
         }
     }
@@ -178,15 +180,23 @@ private extension CoverImageOptimizer {
 }
 
 enum CoverCacheManager {
+    static let defaultOrphanMinimumAge: TimeInterval = 60
+
     static func referencedCoverURLs() async -> Set<String> {
         await CoreDataManager.shared.container.performBackgroundTask { context in
             Set(CoreDataManager.shared.getManga(context: context).compactMap(\.cover))
         }
     }
 
+    static func evictCachedCover(at fileURL: URL) {
+        ImagePipeline.shared.cache.removeCachedImage(for: ImageRequest(url: fileURL))
+    }
+
     static func orphanedCoverFiles(
         referencedCoverURLs: Set<String>,
-        documentsDirectory: URL = FileManager.default.documentDirectory
+        documentsDirectory: URL = FileManager.default.documentDirectory,
+        minimumAge: TimeInterval = defaultOrphanMinimumAge,
+        now: Date = Date()
     ) -> [URL] {
         let coversDirectory = documentsDirectory.appendingPathComponent("Covers", isDirectory: true)
         guard FileManager.default.fileExists(atPath: coversDirectory.path) else {
@@ -204,7 +214,7 @@ enum CoverCacheManager {
 
         guard let enumerator = FileManager.default.enumerator(
             at: coversDirectory,
-            includingPropertiesForKeys: [.isRegularFileKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else {
             return []
@@ -212,8 +222,13 @@ enum CoverCacheManager {
 
         var orphaned: [URL] = []
         for case let fileURL as URL in enumerator {
-            let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey])
+            let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
             guard values?.isRegularFile == true else { continue }
+            if minimumAge > 0,
+               let modifiedAt = values?.contentModificationDate,
+               now.timeIntervalSince(modifiedAt) < minimumAge {
+                continue
+            }
             if !referencedPaths.contains(canonicalPath(for: fileURL)) {
                 orphaned.append(fileURL)
             }
@@ -223,7 +238,9 @@ enum CoverCacheManager {
 
     static func orphanedCoverCacheSize(
         referencedCoverURLs: Set<String>,
-        documentsDirectory: URL = FileManager.default.documentDirectory
+        documentsDirectory: URL = FileManager.default.documentDirectory,
+        minimumAge: TimeInterval = defaultOrphanMinimumAge,
+        now: Date = Date()
     ) -> Int64 {
         let keys: [URLResourceKey] = [
             .fileSizeKey,
@@ -232,7 +249,13 @@ enum CoverCacheManager {
             .totalFileAllocatedSizeKey
         ]
         var total: Int64 = 0
-        for fileURL in orphanedCoverFiles(referencedCoverURLs: referencedCoverURLs, documentsDirectory: documentsDirectory) {
+        let files = orphanedCoverFiles(
+            referencedCoverURLs: referencedCoverURLs,
+            documentsDirectory: documentsDirectory,
+            minimumAge: minimumAge,
+            now: now
+        )
+        for fileURL in files {
             guard let values = try? fileURL.resourceValues(forKeys: Set(keys)) else { continue }
             total += Int64(
                 values.fileSize
@@ -247,13 +270,17 @@ enum CoverCacheManager {
 
     static func totalCoverCacheSize(
         dataCache: DataCache? = ImagePipeline.shared.configuration.dataCache as? DataCache,
-        documentsDirectory: URL = FileManager.default.documentDirectory
+        documentsDirectory: URL = FileManager.default.documentDirectory,
+        minimumAge: TimeInterval = defaultOrphanMinimumAge,
+        now: Date = Date()
     ) async -> Int64 {
         let nukeBytes = Int64(dataCache?.totalSize ?? 0)
         let referenced = await referencedCoverURLs()
         let orphanedBytes = orphanedCoverCacheSize(
             referencedCoverURLs: referenced,
-            documentsDirectory: documentsDirectory
+            documentsDirectory: documentsDirectory,
+            minimumAge: minimumAge,
+            now: now
         )
         return nukeBytes + orphanedBytes
     }
@@ -263,13 +290,21 @@ enum CoverCacheManager {
         referencedCoverURLs: Set<String>,
         dataCache: DataCache?,
         imageCache: Nuke.ImageCache?,
-        documentsDirectory: URL = FileManager.default.documentDirectory
+        documentsDirectory: URL = FileManager.default.documentDirectory,
+        minimumAge: TimeInterval = defaultOrphanMinimumAge,
+        now: Date = Date()
     ) -> Int {
         dataCache?.removeAll()
         imageCache?.removeAll()
 
         var removedCount = 0
-        for fileURL in orphanedCoverFiles(referencedCoverURLs: referencedCoverURLs, documentsDirectory: documentsDirectory) {
+        let files = orphanedCoverFiles(
+            referencedCoverURLs: referencedCoverURLs,
+            documentsDirectory: documentsDirectory,
+            minimumAge: minimumAge,
+            now: now
+        )
+        for fileURL in files {
             do {
                 try FileManager.default.removeItem(at: fileURL)
                 removedCount += 1

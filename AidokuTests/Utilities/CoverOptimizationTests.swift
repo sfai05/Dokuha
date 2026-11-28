@@ -55,8 +55,13 @@ struct CoverOptimizationTests {
         let uiImageWithMetadata = try #require(UIImage(data: imageWithMetadata))
         let strippedEncoded = try #require(CoverImageOptimizer.optimize(uiImageWithMetadata))
         let strippedProps = imageProperties(from: strippedEncoded.data)
-        #expect(strippedProps?[kCGImagePropertyExifDictionary as String] == nil)
+        let exifProps = strippedProps?[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        let tiffProps = strippedProps?[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
         #expect(strippedProps?[kCGImagePropertyGPSDictionary as String] == nil)
+        #expect(exifProps?[kCGImagePropertyExifUserComment as String] == nil)
+        #expect(tiffProps?[kCGImagePropertyTIFFMake as String] == nil)
+        #expect(tiffProps?[kCGImagePropertyTIFFModel as String] == nil)
+        #expect(tiffProps?[kCGImagePropertyTIFFSoftware as String] == nil)
     }
 
     @Test("Format encoding matches returned extension, preserves alpha PNG fallback, and shrinks size")
@@ -119,15 +124,37 @@ struct CoverOptimizationTests {
 
         let orphaned = CoverCacheManager.orphanedCoverFiles(
             referencedCoverURLs: referencedCovers,
-            documentsDirectory: docsDir
+            documentsDirectory: docsDir,
+            minimumAge: 0
         )
         #expect(Set(orphaned.map(\.lastPathComponent)) == ["orphan-1.png", "orphan-2.heic"])
         #expect(
             CoverCacheManager.orphanedCoverCacheSize(
                 referencedCoverURLs: referencedCovers,
-                documentsDirectory: docsDir
+                documentsDirectory: docsDir,
+                minimumAge: 0
             ) == Int64(orphanOneData.count + orphanTwoData.count)
         )
+
+        // Verify symlink-aliased documentsDirectory resolves cleanly without deleting referenced covers
+        let docsSymlink = tempRoot.appendingPathComponent("DocumentsAlias", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: docsSymlink, withDestinationURL: docsDir)
+        let symlinkedOrphans = CoverCacheManager.orphanedCoverFiles(
+            referencedCoverURLs: referencedCovers,
+            documentsDirectory: docsSymlink,
+            minimumAge: 0
+        )
+        #expect(Set(symlinkedOrphans.map(\.lastPathComponent)) == ["orphan-1.png", "orphan-2.heic"])
+
+        // Backdate orphanOne so default minimumAge (60s) deletes aged orphans while skipping freshly written files
+        let agedDate = Date().addingTimeInterval(-120)
+        try (orphanOneURL as NSURL).setResourceValue(agedDate, forKey: .contentModificationDateKey)
+        let agedOnly = CoverCacheManager.orphanedCoverFiles(
+            referencedCoverURLs: referencedCovers,
+            documentsDirectory: docsDir,
+            minimumAge: 60
+        )
+        #expect(agedOnly.map(\.lastPathComponent) == ["orphan-1.png"])
 
         let dataCache = try DataCache(path: nukeDir)
         let cacheKey = "https://example.com/cached-cover.jpg"
@@ -141,21 +168,55 @@ struct CoverOptimizationTests {
         imageCache[imageKey] = ImageContainer(image: makeOpaqueTestImage(width: 20, height: 20))
         #expect(imageCache[imageKey] != nil)
 
-        let removedCount = CoverCacheManager.clearCoverCache(
+        // First clear with default minimumAge protects fresh orphanTwo while removing aged orphanOne + Nuke caches
+        let firstRemovedCount = CoverCacheManager.clearCoverCache(
             referencedCoverURLs: referencedCovers,
             dataCache: dataCache,
             imageCache: imageCache,
-            documentsDirectory: docsDir
+            documentsDirectory: docsDir,
+            minimumAge: 60
         )
         dataCache.flush()
 
-        #expect(removedCount == 2)
+        #expect(firstRemovedCount == 1)
         #expect(FileManager.default.fileExists(atPath: activeURL.path))
         #expect((try? Data(contentsOf: activeURL)) == activeData)
         #expect(!FileManager.default.fileExists(atPath: orphanOneURL.path))
-        #expect(!FileManager.default.fileExists(atPath: orphanTwoURL.path))
+        #expect(FileManager.default.fileExists(atPath: orphanTwoURL.path))
         #expect(dataCache.cachedData(for: cacheKey) == nil)
         #expect(imageCache[imageKey] == nil)
+
+        // Clear with minimumAge: 0 removes remaining orphanTwo while keeping referenced active.heic intact
+        let secondRemovedCount = CoverCacheManager.clearCoverCache(
+            referencedCoverURLs: referencedCovers,
+            dataCache: dataCache,
+            imageCache: imageCache,
+            documentsDirectory: docsSymlink,
+            minimumAge: 0
+        )
+        #expect(secondRemovedCount == 1)
+        #expect(FileManager.default.fileExists(atPath: activeURL.path))
+        #expect(!FileManager.default.fileExists(atPath: orphanTwoURL.path))
+    }
+
+    @Test("MangaMetadataService.writeCoverImage persists an optimized, downscaled cover matching its file extension")
+    func metadataServiceWriteCoverImageOptimizesOutput() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MetadataCoverTests-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempRoot)
+        }
+
+        let oversized = makeGradientIllustrationImage(width: 2400, height: 3200)
+        let written = try MangaMetadataService.writeCoverImage(oversized, documentsDirectory: tempRoot)
+
+        #expect(written.aidokuURLString.hasPrefix("aidoku-image:///Covers/"))
+        #expect(FileManager.default.fileExists(atPath: written.fileURL.path))
+        let savedData = try Data(contentsOf: written.fileURL)
+        let decoded = try #require(decodeCGImage(from: savedData))
+        #expect(max(decoded.width, decoded.height) == 1600)
+        #expect(abs(decoded.width - 1200) <= 1)
+        #expect(written.aidokuURLString.hasSuffix(".\(written.fileURL.pathExtension)"))
     }
 }
 
@@ -248,6 +309,11 @@ private extension CoverOptimizationTests {
             CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
         )
         let properties: [CFString: Any] = [
+            kCGImagePropertyTIFFDictionary: [
+                kCGImagePropertyTIFFMake: "Canon",
+                kCGImagePropertyTIFFModel: "EOS",
+                kCGImagePropertyTIFFSoftware: "Scanner"
+            ],
             kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: "secret-comment"],
             kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 35.6762]
         ]
