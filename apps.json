@@ -31,6 +31,16 @@
       "versions": [
         {
           "version": "0.9",
+          "buildVersion": "111",
+          "date": "2026-11-28T23:21:20Z",
+          "localizedDescription": "What's Changed\n• Fix UI/Source Deadlocks: Eliminate cooperative thread pool deadlocks when image upscaling is enabled, isolate upscaling and source cover/page interceptors onto separate image pipelines, bound overlapping search concurrency with foreground headroom, and propagate cancellation cleanly across Wasm/Cloudflare requests (#53).\n• Optimize Local Covers & Clear Cover Cache: Automatically downscale persisted custom/local covers (max 1600px long edge), normalize EXIF orientation, strip EXIF/GPS/TIFF metadata, and compress to HEIC (with JPEG/PNG fallback); add Settings → Advanced → Clear Cover Cache to wipe cached images and aged orphaned cover files without clearing cookies or logins (#54).\n• Fix iPad Search Layout: Prevent Search bar collapse overlap and active-search safe-area collision (#52).\n\nFull Changelog: https://github.com/sfai05/Dokuha/compare/v0.9.110...main",
+          "downloadURL": "https://github.com/sfai05/Dokuha/releases/download/v0.9.111/Dokuha-v0.9.111.ipa",
+          "size": 15066867,
+          "minOSVersion": "15.0",
+          "sha256": "fae8b3bb8d5b183990892727b4cdac080b44163997dc243df51a84bd81970fd1"
+        },
+        {
+          "version": "0.9",
           "buildVersion": "110",
           "date": "2026-11-28T18:25:24Z",
           "localizedDescription": "What's Changed\n• docs: rewrite README with point-by-point fork highlights and screenshots by @sfai05 in https://github.com/sfai05/Dokuha/pull/47\n• chore: update repository URLs for sfai05/Dokuha and simplify release naming by @sfai05 in https://github.com/sfai05/Dokuha/pull/48\n\nFull Changelog: https://github.com/sfai05/Dokuha/compare/v0.9-dokuha.109...v0.9.110",
