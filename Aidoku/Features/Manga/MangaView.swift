@@ -191,6 +191,8 @@ struct MangaView: View {
                 await viewModel.checkForCategories()
                 await viewModel.markUpdatesViewed()
                 await viewModel.fetchDetails()
+                // Fork: Do not run post-load actions or mark details loaded if cancelled mid-flight
+                guard !Task.isCancelled, viewModel.initialDataLoaded else { return }
 
                 if let openAction {
                     switch openAction {
@@ -217,6 +219,7 @@ struct MangaView: View {
 
                 await viewModel.syncTrackerProgress()
 
+                guard !Task.isCancelled else { return }
                 detailsLoaded = true
             }
             .onAppear {

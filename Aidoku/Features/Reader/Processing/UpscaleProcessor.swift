@@ -9,6 +9,7 @@ import Nuke
 import UIKit
 import Vision
 
+// MARK: - Fork: Synchronous upscaling processor respecting cooperative cancellation
 struct UpscaleProcessor: ImageProcessing {
     let scaleFactor: CGFloat
     private let maxHeightProvider: @Sendable () -> Int

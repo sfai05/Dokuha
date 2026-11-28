@@ -14,6 +14,7 @@ import Accelerate
 import CoreML
 import MetalKit
 
+// MARK: - Fork: Synchronous CoreML multiarray model runner with cancellation check
 final class MultiArrayModel: ImageProcessingModel, @unchecked Sendable {
     typealias TilePredictor = @Sendable (MLMultiArray) throws -> MLMultiArray?
 

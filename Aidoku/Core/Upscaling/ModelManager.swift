@@ -49,10 +49,12 @@ actor ModelManager {
     private let modelCache = ModelCache()
     private var cachedModelList: ModelList?
 
+    // MARK: - Fork: Synchronous NSLock model cache with eviction generation guard
     private final class ModelCache: @unchecked Sendable {
         private let storageLock = NSLock()
         private let loadLock = NSLock()
         private var storage: [String: any ImageProcessingModel] = [:]
+        private var generations: [String: Int] = [:]
 
         func getOrLoad(
             _ key: String,
@@ -73,12 +75,15 @@ actor ModelManager {
                 storageLock.unlock()
                 return cached
             }
+            let generation = generations[key, default: 0]
             storageLock.unlock()
 
             let loaded = try loader()
             if let loaded {
                 storageLock.lock()
-                storage[key] = loaded
+                if generations[key, default: 0] == generation {
+                    storage[key] = loaded
+                }
                 storageLock.unlock()
             }
             return loaded
@@ -87,6 +92,7 @@ actor ModelManager {
         func remove(_ key: String) {
             storageLock.lock()
             storage[key] = nil
+            generations[key, default: 0] += 1
             storageLock.unlock()
         }
     }

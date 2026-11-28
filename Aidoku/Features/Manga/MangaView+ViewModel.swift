@@ -537,7 +537,7 @@ extension MangaView.ViewModel {
 
         do {
             let oldManga = self.manga
-            // Fork: Route manual refresh through the foreground coordinator and ignore cancellation
+            // Fork: Route manual refresh through the foreground coordinator
             var newManga = try await SourceExecutionCoordinator.shared.runForeground {
                 try await source.getMangaUpdate(
                     manga: oldManga,

@@ -99,12 +99,11 @@ actor SourceConcurrencyLimiter {
         let maxBulkSearchConcurrent: Int
 
         static func recommended(processorCount: Int = ProcessInfo.processInfo.activeProcessorCount) -> Self {
-            let total = max(1, min(4, processorCount - 3))
-            let bulk = max(1, min(3, processorCount - 4))
-            let clampedTotal = max(total, bulk)
+            let total = max(2, min(4, processorCount - 3))
+            let bulk = min(3, max(1, total - 1))
             return .init(
-                maxTotalConcurrent: clampedTotal,
-                maxBulkSearchConcurrent: min(bulk, clampedTotal)
+                maxTotalConcurrent: total,
+                maxBulkSearchConcurrent: bulk
             )
         }
     }

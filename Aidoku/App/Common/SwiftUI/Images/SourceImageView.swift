@@ -21,8 +21,12 @@ struct SourceImageView: View {
     var placeholder = "MangaPlaceholder"
 
     @State private var imageRequest: ImageRequest?
-    // Fork: Track the URL that produced imageRequest to avoid reloading on re-appear
-    @State private var loadedImageUrl: String?
+    // Fork: Track the source and URL key that produced imageRequest to avoid reloading on re-appear
+    @State private var loadedImageKey: String?
+
+    private var imageTaskId: String {
+        "\(source?.key ?? "")|\(imageUrl)"
+    }
 
     private var processors: [ImageProcessing] {
         var processors: [ImageProcessing] = []
@@ -63,16 +67,17 @@ struct SourceImageView: View {
         .processors(processors)
         // Fork: Isolate cover interceptors and cancel image request preparation cleanly on disappear
         .pipeline(ImagePipeline.coverPipeline(for: source))
-        .task(id: imageUrl) {
-            if loadedImageUrl == imageUrl && imageRequest != nil {
+        .task(id: imageTaskId) {
+            let taskKey = imageTaskId
+            if loadedImageKey == taskKey && imageRequest != nil {
                 return
             }
             imageRequest = nil
-            await loadImageRequest(url: imageUrl)
+            await loadImageRequest(url: imageUrl, taskKey: taskKey)
         }
     }
 
-    func loadImageRequest(url: String) async {
+    func loadImageRequest(url: String, taskKey: String) async {
         let resolvedUrl = URL(string: url)
         let request: ImageRequest
         if let fileUrl = resolvedUrl?.toAidokuFileUrl() {
@@ -86,7 +91,7 @@ struct SourceImageView: View {
             request = ImageRequest(url: resolvedUrl)
         }
         guard !Task.isCancelled else { return }
-        loadedImageUrl = url
+        loadedImageKey = taskKey
         imageRequest = request
     }
 }

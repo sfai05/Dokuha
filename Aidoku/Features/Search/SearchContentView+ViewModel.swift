@@ -34,6 +34,7 @@ extension SearchContentView {
         // Fork: Coordinate global search concurrency and track search generation across debounce/immediate transitions
         private let executionCoordinator: SourceExecutionCoordinator
         private var searchQuery: String = ""
+        private var resultsQuery: String = ""
         private var isSearchDelayed = false
         private var searchGeneration = 0
         private var searchTask: Task<Void, Never>?
@@ -122,6 +123,12 @@ extension SearchContentView.ViewModel {
             searchTask = Task {
                 isLoading = true
 
+                // Fork: Do not mix results from an earlier query if filters change during search debounce
+                if resultsQuery != searchQuery {
+                    results = []
+                    resultsQuery = searchQuery
+                }
+
                 let filteredSources: [AidokuRunner.Source] = filteredSources()
 
                 // remove filtered out sources
@@ -205,6 +212,7 @@ extension SearchContentView.ViewModel {
 
     private func fetchData(query: String, generation: Int) async {
         results = []
+        resultsQuery = query
 
         guard !query.isEmpty else { return }
 

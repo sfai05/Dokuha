@@ -11,6 +11,7 @@ import CoreML
 import CoreImage
 import Vision
 
+// MARK: - Fork: Synchronous CoreML image model runner with cancellation check
 final class ImageModel: ImageProcessingModel, @unchecked Sendable {
     private let model: MLModel
 

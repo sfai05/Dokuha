@@ -307,7 +307,10 @@ extension SourceHomeContentView {
             }
         }
         do {
-            let home = try await source.getHome()
+            // Fork: Coordinate foreground home fetch through the shared concurrency limiter
+            let home = try await SourceExecutionCoordinator.shared.runForeground {
+                try await source.getHome()
+            }
             withAnimation {
                 self.home = home
             }
@@ -330,6 +333,10 @@ extension SourceHomeContentView {
                 UserDefaults.standard.set(result, forKey: storedComponentsKey)
             }
         } catch {
+            if Task.isCancelled || error is CancellationError {
+                await source.partialHomePublisher?.removeSink()
+                return
+            }
             self.home = nil
             withAnimation {
                 self.error = error
@@ -360,7 +367,11 @@ extension SourceHomeContentView {
 
             // Try to get Home-like layout first
             if initial {
-                if let home = try await source.getListingHome(listing: listing) {
+                // Fork: Coordinate foreground listing home fetch through the shared concurrency limiter
+                let home = try await SourceExecutionCoordinator.shared.runForeground {
+                    try await source.getListingHome(listing: listing)
+                }
+                if let home {
                     // Source provides custom Home-like layout for this listing
                     listingHome = home
 
@@ -395,8 +406,12 @@ extension SourceHomeContentView {
             var resultsLoaded = false
 
             // start loading listing items
+            let currentPage = page
             let resultTask = Task {
-                let result = try await source.getMangaList(listing: listing, page: page)
+                // Fork: Coordinate foreground listing entries fetch through the shared concurrency limiter
+                let result = try await SourceExecutionCoordinator.shared.runForeground {
+                    try await source.getMangaList(listing: listing, page: currentPage)
+                }
                 resultsLoaded = true
                 return result
             }
@@ -425,7 +440,11 @@ extension SourceHomeContentView {
             }
 
             // load new results
-            let result = try await resultTask.value
+            let result = try await withTaskCancellationHandler {
+                try await resultTask.value
+            } onCancel: {
+                resultTask.cancel()
+            }
 
             guard !Task.isCancelled else { return }
 
@@ -466,7 +485,7 @@ extension SourceHomeContentView {
                 }
             }
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
 
             loading = false
             withAnimation {

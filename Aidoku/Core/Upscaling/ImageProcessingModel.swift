@@ -7,6 +7,7 @@
 
 import CoreML
 
+// MARK: - Fork: Synchronous CoreML model interface with cancellation check
 protocol ImageProcessingModel: Sendable {
     init?(model: MLModel, config: [String: Any])
     func process(_ image: CGImage, isCancelled: () -> Bool) -> CGImage?

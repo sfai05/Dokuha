@@ -14,13 +14,19 @@ import UIKit
 
 @Suite(.serialized)
 struct SourceConcurrencyTests {
-    @Test("Recommended concurrency limits reserve cooperative threads across core counts")
+    @Test("Recommended concurrency limits reserve cooperative threads and foreground headroom across core counts")
     func recommendedLimitsReserveCooperativeThreads() {
-        #expect(SourceConcurrencyLimiter.Limits.recommended(processorCount: 2) == .init(maxTotalConcurrent: 1, maxBulkSearchConcurrent: 1))
-        #expect(SourceConcurrencyLimiter.Limits.recommended(processorCount: 4) == .init(maxTotalConcurrent: 1, maxBulkSearchConcurrent: 1))
+        #expect(SourceConcurrencyLimiter.Limits.recommended(processorCount: 2) == .init(maxTotalConcurrent: 2, maxBulkSearchConcurrent: 1))
+        #expect(SourceConcurrencyLimiter.Limits.recommended(processorCount: 4) == .init(maxTotalConcurrent: 2, maxBulkSearchConcurrent: 1))
         #expect(SourceConcurrencyLimiter.Limits.recommended(processorCount: 6) == .init(maxTotalConcurrent: 3, maxBulkSearchConcurrent: 2))
         #expect(SourceConcurrencyLimiter.Limits.recommended(processorCount: 8) == .init(maxTotalConcurrent: 4, maxBulkSearchConcurrent: 3))
         #expect(SourceConcurrencyLimiter.Limits.recommended(processorCount: 12) == .init(maxTotalConcurrent: 4, maxBulkSearchConcurrent: 3))
+
+        for coreCount in [1, 2, 4, 6, 8, 12] {
+            let limits = SourceConcurrencyLimiter.Limits.recommended(processorCount: coreCount)
+            #expect(limits.maxTotalConcurrent >= 2)
+            #expect(limits.maxTotalConcurrent > limits.maxBulkSearchConcurrent)
+        }
     }
 
     @Test("Overlapping cancelled searches stay within global concurrency limits without deadlocking")
@@ -457,6 +463,157 @@ struct SourceConcurrencyTests {
         }
         #expect(finishedIntercepted.size.width > 0)
     }
+
+    @Test("BlockingThrowingTask honours Task cancellation and supports concurrent get callers")
+    func blockingThrowingTaskRespectsTaskCancellationAndConcurrentGet() async throws {
+        let tokenCancelled = LockedFlag()
+        let started = DispatchSemaphore(value: 0)
+        let unblockWork = DispatchSemaphore(value: 0)
+        defer {
+            unblockWork.signal()
+        }
+
+        let cancelledTask = Task {
+            let bridge = BlockingThrowingTask<Int>(defaultTimeout: 20) {
+                let token = SourceCancellationScope.current
+                let handlerId = token?.register {
+                    tokenCancelled.set(true)
+                    unblockWork.signal()
+                }
+                started.signal()
+                await Task.detached {
+                    waitBlocking(unblockWork, timeoutSeconds: 5)
+                }.value
+                if let handlerId {
+                    token?.unregister(handlerId)
+                }
+                if token?.isCancelled == true {
+                    throw CancellationError()
+                }
+                return 42
+            }
+            return try bridge.get()
+        }
+
+        let didStart = await waitForSemaphoreAsync(started, timeoutSeconds: 3)
+        #expect(didStart)
+
+        cancelledTask.cancel()
+
+        do {
+            _ = try await withTimeout(seconds: 2) {
+                try await cancelledTask.value
+            }
+            Issue.record("Expected cancelled BlockingThrowingTask to throw CancellationError")
+        } catch is CancellationError {
+            // expected
+        }
+        #expect(tokenCancelled.value == true)
+
+        let releaseValue = DispatchSemaphore(value: 0)
+        let sharedBridge = BlockingThrowingTask<String>(defaultTimeout: 5) {
+            await Task.detached {
+                waitBlocking(releaseValue, timeoutSeconds: 5)
+            }.value
+            return "shared-result"
+        }
+
+        let firstWaiter = Task.detached {
+            try sharedBridge.get()
+        }
+        let secondWaiter = Task.detached {
+            try sharedBridge.get()
+        }
+
+        try await Task.sleep(nanoseconds: 50_000_000)
+        releaseValue.signal()
+
+        let pair = try await withTimeout(seconds: 2) {
+            (try await firstWaiter.value, try await secondWaiter.value)
+        }
+        #expect(pair.0 == "shared-result")
+        #expect(pair.1 == "shared-result")
+    }
+
+    @Test("Updating search filters during debounce clears results from previous query")
+    @MainActor
+    func updateFiltersDuringDebounceDoesNotMixStaleQueryResults() async throws {
+        let coordinator = SourceExecutionCoordinator(
+            limiter: SourceConcurrencyLimiter(limits: .init(maxTotalConcurrent: 2, maxBulkSearchConcurrent: 2))
+        )
+        let counter = QueryCallCounter()
+
+        let sourceA = AidokuRunner.Source(
+            key: "src-a",
+            name: "Source A",
+            version: 1,
+            contentRating: .safe,
+            runner: FastCountingRunner(sourceKey: "src-a", counter: counter)
+        )
+        let sourceB = AidokuRunner.Source(
+            key: "src-b",
+            name: "Source B",
+            version: 1,
+            contentRating: .safe,
+            runner: FastCountingRunner(sourceKey: "src-b", counter: counter)
+        )
+
+        let viewModel = SearchContentView.ViewModel(executionCoordinator: coordinator)
+        viewModel.sources = [sourceA, sourceB]
+
+        viewModel.search(query: "Alpha", delay: false)
+        try await waitUntil(timeoutSeconds: 2) {
+            !viewModel.isLoading && viewModel.results.count == 2
+        }
+
+        // Start a delayed search for "Beta", then trigger filter update before the 3s debounce completes.
+        viewModel.search(query: "Beta", delay: true)
+        viewModel.updateFilters([.multiselect(id: "sources", included: ["src-a"], excluded: [])])
+
+        try await waitUntil(timeoutSeconds: 2) {
+            !viewModel.isLoading && viewModel.results.count == 1
+        }
+
+        #expect(viewModel.results.count == 1)
+        #expect(viewModel.results.first?.source.key == "src-a")
+        #expect(viewModel.results.first?.result.entries.first?.key == "Beta-0")
+    }
+
+    @Test("Cancelled MangaView.ViewModel fetchDetails leaves initialDataLoaded false so reappear can reload")
+    @MainActor
+    func mangaViewModelResetsFetchedDetailsOnCancellationAndAllowsReload() async throws {
+        let started = AsyncSignal()
+        let release = AsyncGate()
+        let runner = CancellableMangaDetailRunner(started: started, release: release)
+        let source = AidokuRunner.Source(
+            key: "detail-cancel-test",
+            name: "Detail Cancel Test",
+            version: 1,
+            contentRating: .safe,
+            runner: runner
+        )
+        let initialManga = AidokuRunner.Manga(
+            sourceKey: source.key,
+            key: "cancelled-manga-\(UUID().uuidString)",
+            title: "Initial Title"
+        )
+        let viewModel = MangaView.ViewModel(source: source, manga: initialManga)
+
+        let cancelledFetch = Task { @MainActor in
+            await viewModel.fetchDetails()
+        }
+        await started.wait()
+        cancelledFetch.cancel()
+        await release.open()
+        await cancelledFetch.value
+
+        #expect(viewModel.initialDataLoaded == false)
+
+        await viewModel.fetchDetails()
+        #expect(viewModel.initialDataLoaded == true)
+        #expect(viewModel.manga.title == "Loaded Title")
+        #expect(viewModel.chapters.count == 1)
+    }
 }
 
 // MARK: - Test Helpers
@@ -843,4 +1000,37 @@ private final class SourceInterceptorTestURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+
+private final class CancellableMangaDetailRunner: AidokuRunner.Runner {
+    let features: AidokuRunner.SourceFeatures = .init()
+    private let started: AsyncSignal
+    private let release: AsyncGate
+
+    init(started: AsyncSignal, release: AsyncGate) {
+        self.started = started
+        self.release = release
+    }
+
+    func getSearchMangaList(query: String?, page: Int, filters: [AidokuRunner.FilterValue]) async throws -> AidokuRunner.MangaPageResult {
+        .init(entries: [], hasNextPage: false)
+    }
+
+    func getMangaUpdate(manga: AidokuRunner.Manga, needsDetails: Bool, needsChapters: Bool) async throws -> AidokuRunner.Manga {
+        await started.signal()
+        await release.wait()
+        try Task.checkCancellation()
+        return AidokuRunner.Manga(
+            sourceKey: manga.sourceKey,
+            key: manga.key,
+            title: "Loaded Title",
+            chapters: [
+                AidokuRunner.Chapter(key: "ch-1", title: "Chapter 1", chapterNumber: 1)
+            ]
+        )
+    }
+
+    func getPageList(manga: AidokuRunner.Manga, chapter: AidokuRunner.Chapter) async throws -> [AidokuRunner.Page] {
+        []
+    }
 }
