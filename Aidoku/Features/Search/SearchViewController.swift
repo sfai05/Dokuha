@@ -147,6 +147,8 @@ class SearchViewController: UIViewController {
         super.init(nibName: nil, bundle: nil)
         // fix search bar not activating on first present
         navigationItem.searchController = searchController
+        // Fork: Keep search bar expanded on scroll and prevent active-search safe-area overlap
+        configureForkSearchBarPresentation()
     }
 
     required init?(coder: NSCoder) {
@@ -169,6 +171,8 @@ class SearchViewController: UIViewController {
         }
 
         searchController.hidesNavigationBarDuringPresentation = true
+        // Fork: Override upstream true above without editing upstream lines
+        configureForkSearchBarPresentation()
         searchController.searchBar.delegate = self
 
         // add search filters to scope bar
