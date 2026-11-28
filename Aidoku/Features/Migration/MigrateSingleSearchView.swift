@@ -198,31 +198,39 @@ extension MigrateSingleSearchView {
                 searchText = query
             }
 
-            // sources freeze if we run too many tasks concurrently, so we limit it
-            let maxConcurrentTasks = 3
+            // Fork: Enforce shared concurrency budget across bulk searches
+            let maxConcurrentTasks = SourceExecutionCoordinator.shared.bulkSearchLimit
 
             await withTaskGroup(of: (AidokuRunner.Source, AidokuRunner.MangaPageResult?).self) { group in
                 // add the initial tasks to the group
                 for i in 0..<min(targetSources.count, maxConcurrentTasks) {
                     let source = targetSources[i]
                     group.addTask {
-                        let result = try? await source.getSearchMangaList(query: searchText, page: 1, filters: [])
+                        let result = try? await SourceExecutionCoordinator.shared.runBulkSearch {
+                            try await source.getSearchMangaList(query: searchText, page: 1, filters: [])
+                        }
                         return (source, result)
                     }
                 }
                 var index = maxConcurrentTasks
-                for await (source, result) in group {
+                while let (source, result) = await group.next() {
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        break
+                    }
                     if index < targetSources.count {
                         // once a task completes, we can start a new one if there are still sources left
                         let source = targetSources[index]
                         group.addTask {
-                            let result = try? await source.getSearchMangaList(query: searchText, page: 1, filters: [])
+                            let result = try? await SourceExecutionCoordinator.shared.runBulkSearch {
+                                try await source.getSearchMangaList(query: searchText, page: 1, filters: [])
+                            }
                             return (source, result)
                         }
                         index += 1
                     }
 
-                    if let result {
+                    if let result, !Task.isCancelled {
                         withAnimation {
                             results.append(.init(source: source, result: result))
                         }

@@ -284,7 +284,8 @@ extension MangaGridCell {
 
         cached = cached || ImagePipeline.shared.cache.containsCachedImage(for: request)
 
-        imageTask = ImagePipeline.shared.loadImage(with: request) { [weak self] result in
+        // Fork: Route cover interceptor requests through the isolated source-interceptor pipeline
+        imageTask = ImagePipeline.coverPipeline(for: source).loadImage(with: request) { [weak self] result in
             guard let self else { return }
             switch result {
                 case .success(let response):

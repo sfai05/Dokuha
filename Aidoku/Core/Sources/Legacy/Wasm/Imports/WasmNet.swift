@@ -158,14 +158,23 @@ extension WasmNet {
             return WasmResponseObject(statusCode: 429) // HTTP 429: too many requests
         }
 
-        guard let request = modifyRequest(urlRequest) else { return nil }
+        // Fork: Respect scoped task cancellation and shorter search timeouts
+        let cancellationToken = SourceCancellationScope.current
+        if cancellationToken?.isCancelled == true {
+            return WasmResponseObject(error: CancellationError())
+        }
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        guard var request = modifyRequest(urlRequest) else { return nil }
+        if let defaultTimeout = SourceCancellationScope.defaultRequestTimeout, request.timeoutInterval == 60 {
+            request.timeoutInterval = defaultTimeout
+        }
+
+        let dataTask = URLSession.shared.dataTask(with: request) { [request] data, response, error in
             self.incrementRequest()
 
             if let httpResponse = response as? HTTPURLResponse, let data {
                 // check for cloudflare block
-                if CloudflareHandler.shared.shouldHandle(response: httpResponse, data: data) {
+                if cancellationToken?.isCancelled != true, CloudflareHandler.shared.shouldHandle(response: httpResponse, data: data) {
                     Task {
                         do {
                             let (data, response) = try await CloudflareHandler.shared.handle(request: request)
@@ -181,9 +190,16 @@ extension WasmNet {
 
             self.storedResponse = WasmResponseObject(data: data, response: response, error: error)
             self.semaphore.signal()
-        }.resume()
+        }
+        dataTask.resume()
 
+        let cancelHandlerId = cancellationToken?.register {
+            dataTask.cancel()
+        }
         self.semaphore.wait()
+        if let cancelHandlerId {
+            cancellationToken?.unregister(cancelHandlerId)
+        }
 
         let response = storedResponse
         storedResponse = nil

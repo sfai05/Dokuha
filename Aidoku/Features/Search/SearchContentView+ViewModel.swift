@@ -31,14 +31,19 @@ extension SearchContentView {
 
         static let maxHistoryEntries = 20
 
+        // Fork: Coordinate global search concurrency and track search generation across debounce/immediate transitions
+        private let executionCoordinator: SourceExecutionCoordinator
         private var searchQuery: String = ""
+        private var isSearchDelayed = false
+        private var searchGeneration = 0
         private var searchTask: Task<Void, Never>?
 
         var resultsIsEmpty: Bool {
             !results.contains(where: { !$0.result.entries.isEmpty })
         }
 
-        init() {
+        init(executionCoordinator: SourceExecutionCoordinator = .shared) {
+            self.executionCoordinator = executionCoordinator
             history = UserDefaults.standard.stringArray(forKey: "Search.history") ?? []
         }
     }
@@ -51,22 +56,43 @@ extension SearchContentView.ViewModel {
         }
 
         if query.isEmpty {
+            searchGeneration += 1
             searchTask?.cancel()
+            searchTask = nil
             searchQuery = ""
+            isSearchDelayed = false
             isLoading = false
             return
         }
 
-        guard searchQuery != query else { return }
+        if searchQuery == query {
+            if delay {
+                return
+            }
+            if !isSearchDelayed {
+                if searchTask == nil {
+                    isLoading = false
+                }
+                return
+            }
+        }
+
+        searchGeneration += 1
+        let generation = searchGeneration
         searchTask?.cancel()
+        searchQuery = query
+        isSearchDelayed = delay
         isLoading = true
         searchTask = Task {
             if delay {
                 try? await Task.sleep(nanoseconds: 3_000_000_000) // wait 1s
             }
-            guard !Task.isCancelled else { return }
-            searchQuery = query
-            await fetchData(query: query)
+            guard !Task.isCancelled, generation == searchGeneration else { return }
+            isSearchDelayed = false
+            await fetchData(query: query, generation: generation)
+            if generation == searchGeneration {
+                searchTask = nil
+            }
         }
     }
 
@@ -89,6 +115,9 @@ extension SearchContentView.ViewModel {
     func updateFilters(_ filters: [FilterValue]) {
         self.filters = filters
         if !searchQuery.isEmpty {
+            searchGeneration += 1
+            let generation = searchGeneration
+            isSearchDelayed = false
             searchTask?.cancel()
             searchTask = Task {
                 isLoading = true
@@ -104,7 +133,10 @@ extension SearchContentView.ViewModel {
                 let newSources = filteredSources.filter { source in
                     !results.contains(where: { $0.source.key == source.key })
                 }
-                await appendFetchedData(query: searchQuery, sources: newSources)
+                await appendFetchedData(query: searchQuery, sources: newSources, generation: generation)
+                if generation == searchGeneration {
+                    searchTask = nil
+                }
             }
         }
     }
@@ -171,33 +203,41 @@ extension SearchContentView.ViewModel {
         }
     }
 
-    private func fetchData(query: String) async {
+    private func fetchData(query: String, generation: Int) async {
         results = []
 
         guard !query.isEmpty else { return }
 
         let sources = filteredSources()
-        await appendFetchedData(query: query, sources: sources)
+        await appendFetchedData(query: query, sources: sources, generation: generation)
     }
 
-    private func appendFetchedData(query: String, sources: [AidokuRunner.Source]) async {
-        guard !Task.isCancelled else { return }
+    private func appendFetchedData(
+        query: String,
+        sources: [AidokuRunner.Source],
+        generation: Int
+    ) async {
+        guard !Task.isCancelled, generation == searchGeneration else { return }
 
-        // sources freeze if we run too many tasks concurrently, so we limit it
-        let maxConcurrentTasks = 3
+        // Fork: Enforce shared concurrency budget across overlapping searches
+        let coordinator = executionCoordinator
+        let maxConcurrentTasks = coordinator.bulkSearchLimit
 
         await withTaskGroup(of: (AidokuRunner.Source, AidokuRunner.MangaPageResult?).self) { group in
             // add the initial tasks to the group
             for i in 0..<min(sources.count, maxConcurrentTasks) {
                 let source = sources[i]
                 group.addTask {
-                    (source, try? await source.getSearchMangaList(query: query, page: 1, filters: []))
+                    let result = try? await coordinator.runBulkSearch {
+                        try await source.getSearchMangaList(query: query, page: 1, filters: [])
+                    }
+                    return (source, result)
                 }
             }
 
             var index = maxConcurrentTasks
             while let (source, result) = await group.next() {
-                if Task.isCancelled {
+                if Task.isCancelled || generation != searchGeneration {
                     group.cancelAll()
                     break
                 }
@@ -205,17 +245,20 @@ extension SearchContentView.ViewModel {
                     // once a task completes, we can start a new one if there are still sources left
                     let nextSource = sources[index]
                     group.addTask {
-                        (nextSource, try? await nextSource.getSearchMangaList(query: query, page: 1, filters: []))
+                        let result = try? await coordinator.runBulkSearch {
+                            try await nextSource.getSearchMangaList(query: query, page: 1, filters: [])
+                        }
+                        return (nextSource, result)
                     }
                     index += 1
                 }
-                if let result {
+                if let result, !Task.isCancelled, generation == searchGeneration {
                     results.append(.init(source: source, result: result))
                 }
             }
         }
 
-        if !Task.isCancelled {
+        if !Task.isCancelled, generation == searchGeneration {
             isLoading = false
         }
     }

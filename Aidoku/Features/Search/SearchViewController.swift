@@ -243,16 +243,19 @@ class SearchViewController: UIViewController {
 
     func search(for query: String) {
         loadViewIfNeeded()
-        viewModel.isLoading = !query.isEmpty
         searchText = query
         searchController.searchBar.text = query
 
-        Task {
-            if !hasLoadedSources {
-                await loadSources()
-            }
-            guard searchText == query else { return }
+        // Fork: Start immediate search synchronously when sources are loaded to avoid debounce race and stale spinner
+        if hasLoadedSources {
             viewModel.search(query: query, delay: false)
+        } else {
+            viewModel.isLoading = !query.isEmpty
+            Task {
+                await loadSources()
+                guard searchText == query else { return }
+                viewModel.search(query: query, delay: false)
+            }
         }
     }
 

@@ -59,11 +59,14 @@ class SourceSearchViewModel: ObservableObject {
             }
             guard !Task.isCancelled else { return }
             do {
-                let result = try await source.getSearchMangaList(
-                    query: searchText,
-                    page: 1,
-                    filters: filters
-                )
+                // Fork: Coordinate source search calls globally with priority permit
+                let result = try await SourceExecutionCoordinator.shared.runForeground {
+                    try await self.source.getSearchMangaList(
+                        query: searchText,
+                        page: 1,
+                        filters: filters
+                    )
+                }
                 guard !Task.isCancelled else { return }
                 await loadBookmarks(entries: result.entries)
                 hasMore = result.hasNextPage
@@ -71,9 +74,13 @@ class SourceSearchViewModel: ObservableObject {
                 nextPage = 2
                 shouldScrollToTop = true
             } catch {
-                self.error = error
+                if !(Task.isCancelled || error is CancellationError) {
+                    self.error = error
+                }
             }
-            loadingInitial = false
+            if !Task.isCancelled {
+                loadingInitial = false
+            }
         }
     }
 
@@ -84,11 +91,13 @@ class SourceSearchViewModel: ObservableObject {
             await searchTask?.value
             guard !Task.isCancelled else { return }
             do {
-                let result = try await source.getSearchMangaList(
-                    query: searchText,
-                    page: nextPage,
-                    filters: filters
-                )
+                let result = try await SourceExecutionCoordinator.shared.runForeground {
+                    try await self.source.getSearchMangaList(
+                        query: searchText,
+                        page: self.nextPage,
+                        filters: filters
+                    )
+                }
                 guard !Task.isCancelled else { return }
                 await loadBookmarks(entries: result.entries)
                 hasMore = result.hasNextPage
@@ -103,7 +112,9 @@ class SourceSearchViewModel: ObservableObject {
                     await loadMore(searchText: searchText, filters: filters)
                 }
             } catch {
-                self.error = error
+                if !(Task.isCancelled || error is CancellationError) {
+                    self.error = error
+                }
             }
         }
     }

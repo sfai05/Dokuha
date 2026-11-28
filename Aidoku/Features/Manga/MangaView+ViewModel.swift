@@ -423,23 +423,39 @@ extension MangaView.ViewModel {
                 }
             }
             do {
-                let newManga = try await source.getMangaUpdate(
-                    manga: manga,
-                    needsDetails: true,
-                    needsChapters: true
-                )
+                // Fork: Run foreground manga fetch with priority permit and cancellation cleanup
+                let newManga = try await SourceExecutionCoordinator.shared.runForeground {
+                    try await source.getMangaUpdate(
+                        manga: self.manga,
+                        needsDetails: true,
+                        needsChapters: true
+                    )
+                }
+                await source.partialMangaPublisher?.removeSink()
+                guard !Task.isCancelled else {
+                    fetchedDetails = false
+                    return
+                }
                 withAnimation {
                     manga = newManga
                     chapters = filteredChapters()
                 }
             } catch {
+                await source.partialMangaPublisher?.removeSink()
+                if Task.isCancelled || error is CancellationError {
+                    fetchedDetails = false
+                    return
+                }
                 withAnimation {
                     self.manga.chapters = []
                     self.chapters = []
                     self.error = error
                 }
             }
-            await source.partialMangaPublisher?.removeSink()
+        }
+        guard !Task.isCancelled else {
+            fetchedDetails = false
+            return
         }
         await fetchDownloadedChapters()
         await loadDownloadStatus()
@@ -521,11 +537,14 @@ extension MangaView.ViewModel {
 
         do {
             let oldManga = self.manga
-            var newManga = try await source.getMangaUpdate(
-                manga: oldManga,
-                needsDetails: true,
-                needsChapters: true
-            )
+            // Fork: Route manual refresh through the foreground coordinator and ignore cancellation
+            var newManga = try await SourceExecutionCoordinator.shared.runForeground {
+                try await source.getMangaUpdate(
+                    manga: oldManga,
+                    needsDetails: true,
+                    needsChapters: true
+                )
+            }
 
             // update manga in db
             if inLibrary {
@@ -609,6 +628,9 @@ extension MangaView.ViewModel {
             // sync history with tracker
             await syncTrackerProgress()
         } catch {
+            if Task.isCancelled || error is CancellationError {
+                return
+            }
             withAnimation {
                 self.manga.chapters = []
                 self.chapters = []

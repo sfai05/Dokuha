@@ -67,7 +67,14 @@ struct CoverInterceptorProcessor: ImageProcessing {
             image: imageDescriptor
         )
 
-        let result = try await source.processCoverImage(response: response)
+        let result: AidokuRunner.PlatformImage?
+        do {
+            result = try await source.processCoverImage(response: response)
+        } catch {
+            // Fork: Release stored image descriptor even if cover processing fails or cancels
+            try? await source.remove(value: imageDescriptor)
+            throw error
+        }
 
         try await source.remove(value: imageDescriptor)
 

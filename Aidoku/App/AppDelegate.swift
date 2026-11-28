@@ -194,8 +194,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         }
 
         ImagePipeline.shared = pipeline
-        // Fork: Isolate reader CoreML upscaling from ImagePipeline.shared's cover processing queue
+        // Fork: Isolate reader CoreML upscaling and Wasm cover/page interceptors from ImagePipeline.shared
         ImagePipeline.configureReaderUpscale(sharing: pipeline.configuration, delegate: self)
+        ImagePipeline.configureSourceInterceptor(sharing: pipeline.configuration, delegate: self)
 
         performMigration()
         handleChaptersToBeDeleted()

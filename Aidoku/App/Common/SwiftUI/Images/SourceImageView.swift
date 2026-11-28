@@ -21,6 +21,8 @@ struct SourceImageView: View {
     var placeholder = "MangaPlaceholder"
 
     @State private var imageRequest: ImageRequest?
+    // Fork: Track the URL that produced imageRequest to avoid reloading on re-appear
+    @State private var loadedImageUrl: String?
 
     private var processors: [ImageProcessing] {
         var processors: [ImageProcessing] = []
@@ -59,33 +61,32 @@ struct SourceImageView: View {
             }
         }
         .processors(processors)
-        .onAppear {
-            guard imageRequest == nil else { return }
-            Task {
-                await loadImageRequest(url: imageUrl)
+        // Fork: Isolate cover interceptors and cancel image request preparation cleanly on disappear
+        .pipeline(ImagePipeline.coverPipeline(for: source))
+        .task(id: imageUrl) {
+            if loadedImageUrl == imageUrl && imageRequest != nil {
+                return
             }
-        }
-        .onChange(of: imageUrl) { newValue in
             imageRequest = nil
-            Task {
-                await loadImageRequest(url: newValue)
-            }
+            await loadImageRequest(url: imageUrl)
         }
     }
 
     func loadImageRequest(url: String) async {
-        let url = URL(string: url)
-        if let fileUrl = url?.toAidokuFileUrl() {
-            imageRequest = ImageRequest(url: fileUrl)
-            return
+        let resolvedUrl = URL(string: url)
+        let request: ImageRequest
+        if let fileUrl = resolvedUrl?.toAidokuFileUrl() {
+            request = ImageRequest(url: fileUrl)
+        } else if let source, let resolvedUrl, !resolvedUrl.isFileURL {
+            request = ImageRequest(
+                urlRequest: await source.getModifiedImageRequest(url: resolvedUrl, context: nil),
+                userInfo: [.processesKey: source.features.processesCovers]
+            )
+        } else {
+            request = ImageRequest(url: resolvedUrl)
         }
-        guard let source, let url, !url.isFileURL else {
-            imageRequest = ImageRequest(url: url)
-            return
-        }
-        imageRequest = ImageRequest(
-            urlRequest: await source.getModifiedImageRequest(url: url, context: nil),
-            userInfo: [.processesKey: source.features.processesCovers]
-        )
+        guard !Task.isCancelled else { return }
+        loadedImageUrl = url
+        imageRequest = request
     }
 }
