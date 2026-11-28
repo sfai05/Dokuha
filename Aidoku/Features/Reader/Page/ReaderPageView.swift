@@ -39,6 +39,7 @@ class ReaderPageView: UIView {
     private var imageWidthConstraint: NSLayoutConstraint?
     private var imageHeightConstraint: NSLayoutConstraint?
     private var imageTask: ImageTask?
+    private var imageProcessingTask: Task<UIImage?, Never>?
     private var sourceId: String?
     private var shouldShowLiveTextButton = false
     @available(iOS 16.0, *)
@@ -78,6 +79,9 @@ class ReaderPageView: UIView {
     }
 
     deinit {
+        imageTask?.cancel()
+        imageProcessingTask?.cancel()
+        liveTextTask?.cancel()
         cancelDictionaryTextAnalysis()
     }
 
@@ -137,6 +141,29 @@ class ReaderPageView: UIView {
 }
 
 extension ReaderPageView {
+    func cancelImageLoad() {
+        imageTask?.cancel()
+        imageTask = nil
+        imageProcessingTask?.cancel()
+        imageProcessingTask = nil
+        cancelLiveTextAnalysis()
+    }
+
+    private func runImageProcessing(_ work: @escaping @Sendable () -> UIImage?) async -> UIImage? {
+        imageProcessingTask?.cancel()
+        let processingTask = Task.detached(operation: work)
+        imageProcessingTask = processingTask
+        let result = await withTaskCancellationHandler {
+            await processingTask.value
+        } onCancel: {
+            processingTask.cancel()
+        }
+        if imageProcessingTask == processingTask {
+            imageProcessingTask = nil
+        }
+        return result
+    }
+
     func setPage(_ page: Page, sourceId: String? = nil, skipProcessing: Bool = false) async -> Bool {
         // Store current page data for reload functionality
         self.currentPage = page
@@ -146,18 +173,37 @@ extension ReaderPageView {
         }
         cancelLiveTextAnalysis()
 
-        if var image = page.image {
+        if let image = page.image {
+            let processedImage: UIImage?
             if !skipProcessing {
-                if UserDefaults.standard.bool(forKey: "Reader.cropBorders") {
-                    image = CropBordersProcessor().process(image) ?? image
+                let shouldCropBorders = UserDefaults.standard.bool(forKey: "Reader.cropBorders")
+                let downsampleProcessor = UserDefaults.standard.bool(forKey: "Reader.downsampleImages")
+                    ? DownsampleProcessor(width: UIScreen.main.bounds.width)
+                    : nil
+                let upscaleProcessor = downsampleProcessor == nil && UserDefaults.standard.bool(forKey: "Reader.upscaleImages")
+                    ? UpscaleProcessor()
+                    : nil
+                if shouldCropBorders || downsampleProcessor != nil || upscaleProcessor != nil {
+                    processedImage = await runImageProcessing {
+                        var result = image
+                        if shouldCropBorders {
+                            result = CropBordersProcessor().process(result) ?? result
+                        }
+                        if let downsampleProcessor {
+                            result = downsampleProcessor.process(result) ?? result
+                        } else if let upscaleProcessor {
+                            result = upscaleProcessor.process(result) ?? result
+                        }
+                        return Task.isCancelled ? nil : result
+                    }
+                } else {
+                    processedImage = image
                 }
-                if UserDefaults.standard.bool(forKey: "Reader.downsampleImages") {
-                    image = DownsampleProcessor(width: UIScreen.main.bounds.width).process(image) ?? image
-                } else if UserDefaults.standard.bool(forKey: "Reader.upscaleImages") {
-                    image = UpscaleProcessor().process(image) ?? image
-                }
+            } else {
+                processedImage = image
             }
-            setPageImage(image)
+            guard !Task.isCancelled, let processedImage else { return false }
+            setPageImage(processedImage)
             return true
         } else if let zipURL = page.zipURL, let url = URL(string: zipURL), let filePath = page.imageURL {
             return await setPageImage(zipURL: url, filePath: filePath)
@@ -264,7 +310,8 @@ extension ReaderPageView {
     }
 
     private func startImageTask(_ request: ImageRequest) async -> Bool {
-        imageTask = ImagePipeline.shared.loadImage(
+        let pipeline = ImagePipeline.readerPipeline(for: request)
+        imageTask = pipeline.loadImage(
             with: request,
             progress: { [weak self] _, completed, total in
                 guard let self else { return }
@@ -335,7 +382,15 @@ extension ReaderPageView {
             return true
         }
 
-        let image: UIImage? = await Task.detached {
+        let shouldCropBorders = UserDefaults.standard.bool(forKey: "Reader.cropBorders")
+        let downsampleProcessor = UserDefaults.standard.bool(forKey: "Reader.downsampleImages")
+            ? DownsampleProcessor(width: UIScreen.main.bounds.width)
+            : nil
+        let upscaleProcessor = downsampleProcessor == nil && UserDefaults.standard.bool(forKey: "Reader.upscaleImages")
+            ? UpscaleProcessor()
+            : nil
+
+        let image = await runImageProcessing {
             guard
                 let imageData = Data(base64Encoded: base64),
                 var image = UIImage(data: imageData)
@@ -343,27 +398,25 @@ extension ReaderPageView {
                 return nil
             }
 
-            if UserDefaults.standard.bool(forKey: "Reader.cropBorders") {
+            if shouldCropBorders {
                 let processor = CropBordersProcessor()
                 if let processedImage = processor.process(image) {
                     image = processedImage
                 }
             }
-            if UserDefaults.standard.bool(forKey: "Reader.downsampleImages") {
-                let processor = await DownsampleProcessor(width: UIScreen.main.bounds.width)
-                if let processedImage = processor.process(image) {
+            if let downsampleProcessor {
+                if let processedImage = downsampleProcessor.process(image) {
                     image = processedImage
                 }
-            } else if UserDefaults.standard.bool(forKey: "Reader.upscaleImages") {
-                let processor = UpscaleProcessor()
-                if let processedImage = processor.process(image) {
+            } else if let upscaleProcessor {
+                if let processedImage = upscaleProcessor.process(image) {
                     image = processedImage
                 }
             }
 
-            return image
-        }.value
-        guard let image else { return false }
+            return Task.isCancelled ? nil : image
+        }
+        guard !Task.isCancelled, let image else { return false }
 
         ImagePipeline.shared.cache.storeCachedImage(ImageContainer(image: image), for: request)
         setPageImage(image)

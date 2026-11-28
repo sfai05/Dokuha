@@ -181,6 +181,8 @@ extension SearchContentView.ViewModel {
     }
 
     private func appendFetchedData(query: String, sources: [AidokuRunner.Source]) async {
+        guard !Task.isCancelled else { return }
+
         // sources freeze if we run too many tasks concurrently, so we limit it
         let maxConcurrentTasks = 3
 
@@ -195,21 +197,26 @@ extension SearchContentView.ViewModel {
 
             var index = maxConcurrentTasks
             while let (source, result) = await group.next() {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
                 if index < sources.count {
                     // once a task completes, we can start a new one if there are still sources left
-                    let source = sources[index]
+                    let nextSource = sources[index]
                     group.addTask {
-                        (source, try? await source.getSearchMangaList(query: query, page: 1, filters: []))
+                        (nextSource, try? await nextSource.getSearchMangaList(query: query, page: 1, filters: []))
                     }
                     index += 1
                 }
                 if let result {
-                    guard !Task.isCancelled else { return }
                     results.append(.init(source: source, result: result))
                 }
             }
         }
 
-        isLoading = false
+        if !Task.isCancelled {
+            isLoading = false
+        }
     }
 }

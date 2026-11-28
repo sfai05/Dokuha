@@ -11,14 +11,15 @@ import CoreML
 import CoreImage
 import Vision
 
-class ImageModel: ImageProcessingModel {
+final class ImageModel: ImageProcessingModel, @unchecked Sendable {
     private let model: MLModel
 
     required init?(model: MLModel, config: [String: Any]) {
         self.model = model
     }
 
-    func process(_ image: CGImage) async -> CGImage? {
+    func process(_ image: CGImage, isCancelled: () -> Bool) -> CGImage? {
+        guard !isCancelled() else { return nil }
         guard let vnModel = try? VNCoreMLModel(for: model) else { return nil }
 
         let request = VNCoreMLRequest(model: vnModel)
@@ -27,6 +28,7 @@ class ImageModel: ImageProcessingModel {
 
         try? handler.perform([request])
 
+        guard !isCancelled() else { return nil }
         guard let result = request.results?.first as? VNPixelBufferObservation else { return nil }
 
         let image = CIImage(cvImageBuffer: result.pixelBuffer)

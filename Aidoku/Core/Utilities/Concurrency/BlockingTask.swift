@@ -8,45 +8,61 @@
 import Foundation
 
 final class BlockingTask<T>: @unchecked Sendable {
-    let semaphore = DispatchSemaphore(value: 0)
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var completed = false
     private var result: T?
 
     init(block: @escaping @Sendable () async -> T) {
-        Task {
-            result = await block()
-            semaphore.signal()
+        Task.detached(priority: .userInitiated) {
+            let value = await block()
+            self.lock.withLock {
+                self.result = value
+                self.completed = true
+            }
+            self.semaphore.signal()
         }
     }
 
     func get() -> T {
-        if let result { return result }
+        let state = lock.withLock { (completed: completed, value: result) }
+        if state.completed {
+            return state.value!
+        }
+
         semaphore.wait()
-        return result!
+
+        return lock.withLock { result! }
     }
 }
 
 final class BlockingThrowingTask<T>: @unchecked Sendable {
-    let semaphore = DispatchSemaphore(value: 0)
-    private var result: T?
-    private var error: Error?
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var outcome: Result<T, Error>?
 
     init(block: @escaping @Sendable () async throws -> T) {
-        Task {
+        Task.detached(priority: .userInitiated) {
+            let result: Result<T, Error>
             do {
-                result = try await block()
+                result = .success(try await block())
             } catch {
-                self.error = error
+                result = .failure(error)
             }
-            semaphore.signal()
+            self.lock.withLock {
+                self.outcome = result
+            }
+            self.semaphore.signal()
         }
     }
 
     func get() throws -> T {
-        if let result { return result }
-        semaphore.wait()
-        if let error {
-            throw error
+        if let outcome = lock.withLock({ outcome }) {
+            return try outcome.get()
         }
-        return result!
+
+        semaphore.wait()
+
+        return try lock.withLock { outcome! }.get()
     }
 }

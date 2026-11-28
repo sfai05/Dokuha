@@ -194,6 +194,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         }
 
         ImagePipeline.shared = pipeline
+        // Fork: Isolate reader CoreML upscaling from ImagePipeline.shared's cover processing queue
+        ImagePipeline.configureReaderUpscale(sharing: pipeline.configuration, delegate: self)
 
         performMigration()
         handleChaptersToBeDeleted()

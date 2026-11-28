@@ -7,7 +7,13 @@
 
 import CoreML
 
-protocol ImageProcessingModel {
+protocol ImageProcessingModel: Sendable {
     init?(model: MLModel, config: [String: Any])
-    func process(_ image: CGImage) async -> CGImage?
+    func process(_ image: CGImage, isCancelled: () -> Bool) -> CGImage?
+}
+
+extension ImageProcessingModel {
+    func process(_ image: CGImage) -> CGImage? {
+        process(image, isCancelled: { Task.isCancelled })
+    }
 }

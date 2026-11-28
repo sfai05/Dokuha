@@ -83,6 +83,10 @@ class ReaderPagedViewController: BaseObservingViewController {
         super.init()
     }
 
+    deinit {
+        nextChapterPreloadTask?.cancel()
+    }
+
     override func configure() {
         pageViewController.delegate = self
         pageViewController.dataSource = self

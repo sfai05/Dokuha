@@ -10,39 +10,76 @@ import UIKit
 import Vision
 
 struct UpscaleProcessor: ImageProcessing {
+    let scaleFactor: CGFloat
+    private let maxHeightProvider: @Sendable () -> Int
+    private let isModelEnabled: @Sendable () -> Bool
+    private let modelProvider: @Sendable () throws -> (any ImageProcessingModel)?
+    private let isCancelled: @Sendable () -> Bool
+
     var identifier: String {
         "com.github.Aidoku/Aidoku/upscale"
     }
 
+    @MainActor
+    init() {
+        self.init(scaleFactor: UIScreen.main.scale)
+    }
+
+    init(
+        scaleFactor: CGFloat,
+        maxHeightProvider: @escaping @Sendable () -> Int = {
+            UserDefaults.standard.integer(forKey: "Reader.upscaleMaxHeight")
+        },
+        isModelEnabled: @escaping @Sendable () -> Bool = {
+            ModelManager.shared.getEnabledModelFileName() != nil
+        },
+        modelProvider: @escaping @Sendable () throws -> (any ImageProcessingModel)? = {
+            try ModelManager.shared.getEnabledModel()
+        },
+        isCancelled: @escaping @Sendable () -> Bool = {
+            Task.isCancelled
+        }
+    ) {
+        self.scaleFactor = scaleFactor
+        self.maxHeightProvider = maxHeightProvider
+        self.isModelEnabled = isModelEnabled
+        self.modelProvider = modelProvider
+        self.isCancelled = isCancelled
+    }
+
     func process(_ image: PlatformImage) -> PlatformImage? {
+        guard !isCancelled() else { return nil }
         guard let cgImage = image.cgImage else { return image }
 
         // ensure an upscaling model is enabled
-        guard ModelManager.shared.getEnabledModelFileName() != nil else {
+        guard isModelEnabled() else {
             return image
         }
 
         // ensure image is smaller than max height
-        let maxHeight = UserDefaults.standard.integer(forKey: "Reader.upscaleMaxHeight")
+        let maxHeight = maxHeightProvider()
         guard cgImage.height < maxHeight else { return image }
 
-        return BlockingTask {
-            let model: ImageProcessingModel
-            do {
-                guard let imageModel = try await ModelManager.shared.getEnabledModel() else {
-                    throw ProcessorError.invalidModel
-                }
-                model = imageModel
-            } catch {
-                LogManager.logger.error("Unable to load enabled upscaling model: \(error)")
-                return image
+        let model: any ImageProcessingModel
+        do {
+            guard let imageModel = try modelProvider() else {
+                throw ProcessorError.invalidModel
             }
-            guard let output = await model.process(cgImage) else {
-                LogManager.logger.error("Upscaling model failed to process image")
-                return image
+            model = imageModel
+        } catch {
+            LogManager.logger.error("Unable to load enabled upscaling model: \(error)")
+            return image
+        }
+
+        guard let output = model.process(cgImage, isCancelled: isCancelled) else {
+            if isCancelled() {
+                return nil
             }
-            return await PlatformImage(cgImage: output, scale: UIScreen.main.scale, orientation: image.imageOrientation)
-        }.get()
+            LogManager.logger.error("Upscaling model failed to process image")
+            return image
+        }
+
+        return PlatformImage(cgImage: output, scale: scaleFactor, orientation: image.imageOrientation)
     }
 
     enum ProcessorError: Error {
