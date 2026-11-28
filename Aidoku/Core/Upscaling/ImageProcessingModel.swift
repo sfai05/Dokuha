@@ -7,7 +7,14 @@
 
 import CoreML
 
-protocol ImageProcessingModel {
+// MARK: - Fork: Synchronous CoreML model interface with cancellation check
+protocol ImageProcessingModel: Sendable {
     init?(model: MLModel, config: [String: Any])
-    func process(_ image: CGImage) async -> CGImage?
+    func process(_ image: CGImage, isCancelled: () -> Bool) -> CGImage?
+}
+
+extension ImageProcessingModel {
+    func process(_ image: CGImage) -> CGImage? {
+        process(image, isCancelled: { Task.isCancelled })
+    }
 }

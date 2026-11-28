@@ -119,6 +119,7 @@ class ReaderWebtoonPageNode: BaseObservingCellNode {
     }
 
     deinit {
+        cancelPageLoad()
         cancelLiveTextAnalysis()
         cancelDictionaryTextAnalysis()
     }
@@ -363,7 +364,7 @@ extension ReaderWebtoonPageNode {
         if shouldDownsample {
             processors.append(await DownsampleProcessor(width: width))
         } else if shouldUpscale {
-            processors.append(UpscaleProcessor())
+            processors.append(await UpscaleProcessor())
         }
 
         let request = ImageRequest(
@@ -375,7 +376,8 @@ extension ReaderWebtoonPageNode {
         // Store current image request for reload functionality
         self.currentImageRequest = request
 
-        let imageTask = ImagePipeline.shared.loadImage(
+        let pipeline = ImagePipeline.readerPipeline(for: request)
+        let imageTask = pipeline.loadImage(
             with: request,
             progress: { [weak progressView] _, completed, total in
                 guard let progressView else { return }
@@ -479,7 +481,7 @@ extension ReaderWebtoonPageNode {
                     image = processedImage
                 }
             } else if UserDefaults.standard.bool(forKey: "Reader.upscaleImages") {
-                let processor = UpscaleProcessor()
+                let processor = await UpscaleProcessor()
                 if let processedImage = processor.process(image) {
                     image = processedImage
                 }

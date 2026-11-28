@@ -342,13 +342,14 @@ extension CloudflareHandler {
     private func showPopup(for request: URLRequest) async {
         guard !popupShown else { return }
 
-        // don't timeout while popup is shown
-        await disableTimeout()
-
-        guard let parent else {
+        // Fork: Validate parent availability before disabling challenge timeout
+        guard let parent, parent.presentedViewController == nil else {
             await self.finishChallenge(with: .failure(HandleError.missingParentView))
             return
         }
+
+        // don't timeout while popup is shown
+        await disableTimeout()
 
         popupController?.dismiss(animated: true)
         let popup = WebViewViewController(request: request, handler: await proxy(for: request))

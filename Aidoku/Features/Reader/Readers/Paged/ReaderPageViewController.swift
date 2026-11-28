@@ -57,6 +57,7 @@ class ReaderPageViewController: BaseObservingViewController {
     private var sourceId: String?
     private var imageAspectRatio: CGFloat? // Aspect ratio of the image, > 1 means wide image
     private var pageBackground: PageBackground?
+    private var pageLoadTask: Task<Void, Never>?
 
     // disable auto page background in double page controller
     var isInDoublePageController = false {
@@ -98,6 +99,10 @@ class ReaderPageViewController: BaseObservingViewController {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        pageLoadTask?.cancel()
     }
 
     override func configure() {
@@ -187,9 +192,10 @@ class ReaderPageViewController: BaseObservingViewController {
         updateDoubleTapZoomSetting()
         reloadButton.isHidden = true
         zoomView?.zoomEnabled = false
-        Task {
+        pageLoadTask?.cancel()
+        pageLoadTask = Task {
             let result = await pageView.setPage(page, sourceId: sourceId, skipProcessing: skipProcessing)
-            guard self.page == page else { return }
+            guard !Task.isCancelled, self.page == page else { return }
 
             didLoadPageSuccessfully = result
             zoomView?.zoomEnabled = result && !isInDoublePageController
@@ -263,6 +269,9 @@ class ReaderPageViewController: BaseObservingViewController {
     }
 
     func clearPage() {
+        pageLoadTask?.cancel()
+        pageLoadTask = nil
+        pageView?.cancelImageLoad()
         page = nil
         pageSet = false
         pageView?.imageView.image = nil

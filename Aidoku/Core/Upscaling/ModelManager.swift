@@ -46,8 +46,56 @@ actor ModelManager {
     static private let modelListUrl = URL(string: "http://upscale.aidoku.app/models.json")!
     static private let supportedModelTypes: Set<String> = ["multiarray", "image"]
 
-    private var imageModelCache: [String: ImageProcessingModel] = [:]
+    private let modelCache = ModelCache()
     private var cachedModelList: ModelList?
+
+    // MARK: - Fork: Synchronous NSLock model cache with eviction generation guard
+    private final class ModelCache: @unchecked Sendable {
+        private let storageLock = NSLock()
+        private let loadLock = NSLock()
+        private var storage: [String: any ImageProcessingModel] = [:]
+        private var generations: [String: Int] = [:]
+
+        func getOrLoad(
+            _ key: String,
+            loader: () throws -> (any ImageProcessingModel)?
+        ) throws -> (any ImageProcessingModel)? {
+            storageLock.lock()
+            if let cached = storage[key] {
+                storageLock.unlock()
+                return cached
+            }
+            storageLock.unlock()
+
+            loadLock.lock()
+            defer { loadLock.unlock() }
+
+            storageLock.lock()
+            if let cached = storage[key] {
+                storageLock.unlock()
+                return cached
+            }
+            let generation = generations[key, default: 0]
+            storageLock.unlock()
+
+            let loaded = try loader()
+            if let loaded {
+                storageLock.lock()
+                if generations[key, default: 0] == generation {
+                    storage[key] = loaded
+                }
+                storageLock.unlock()
+            }
+            return loaded
+        }
+
+        func remove(_ key: String) {
+            storageLock.lock()
+            storage[key] = nil
+            generations[key, default: 0] += 1
+            storageLock.unlock()
+        }
+    }
 
     // download a model from the server and save to local disk
     func downloadModel(_ model: ModelInfo) async throws {
@@ -84,7 +132,7 @@ actor ModelManager {
             try data.write(to: fileURL, options: .atomic)
         }
 
-        imageModelCache[fileName] = nil
+        modelCache.remove(fileName)
 
         let metadataURL = try metadataURL(forModelFile: fileName)
         try metadataData.write(to: metadataURL, options: .atomic)
@@ -102,7 +150,7 @@ actor ModelManager {
             try? FileManager.default.removeItem(at: metadataURL)
         }
         // remove from cache
-        imageModelCache[fileName] = nil
+        modelCache.remove(fileName)
     }
 
     // get installed models from disk
@@ -209,7 +257,7 @@ actor ModelManager {
     }
 
     // get an instance of the currently enabled model
-    func getEnabledModel() throws -> ImageProcessingModel? {
+    nonisolated func getEnabledModel() throws -> (any ImageProcessingModel)? {
         guard let fileName = getEnabledModelFileName() else {
             return nil
         }
@@ -220,7 +268,7 @@ actor ModelManager {
 // MARK: - Helpers
 extension ModelManager {
     // get the directory where models are stored
-    private func modelsDirectory() throws -> URL {
+    nonisolated private func modelsDirectory() throws -> URL {
         let modelsDir = FileManager.default.documentDirectory.appendingPathComponent("Models")
         if !FileManager.default.fileExists(atPath: modelsDir.path) {
             try FileManager.default.createDirectory(
@@ -242,53 +290,47 @@ extension ModelManager {
     }
 
     // get the url to an installed model's metadata file
-    private func metadataURL(forModelFile fileName: String) throws -> URL {
+    nonisolated private func metadataURL(forModelFile fileName: String) throws -> URL {
         try modelsDirectory().appendingPathComponent(fileName + ".json")
     }
 
     // load a usable instance of an image model from the disk
-    private func loadModel(info: ModelInfo) throws -> ImageProcessingModel? {
+    nonisolated private func loadModel(info: ModelInfo) throws -> (any ImageProcessingModel)? {
         let modelsDir = try modelsDirectory()
         let fileName = (info.file as NSString).lastPathComponent
         let fileURL = modelsDir.appendingPathComponent(fileName)
 
-        // return cached model if available
-        if let cached = imageModelCache[fileName] {
-            return cached
-        }
-
-        // get model type from given info, or try loading from metadata
-        var info = info
-        if info.type == nil {
-            let metadataURL = try metadataURL(forModelFile: fileName)
-            if
-                let data = try? Data(contentsOf: metadataURL),
-                let meta = try? JSONDecoder().decode(ModelInfo.self, from: data)
-            {
-                info = meta
+        return try modelCache.getOrLoad(fileName) {
+            // get model type from given info, or try loading from metadata
+            var info = info
+            if info.type == nil {
+                let metadataURL = try metadataURL(forModelFile: fileName)
+                if
+                    let data = try? Data(contentsOf: metadataURL),
+                    let meta = try? JSONDecoder().decode(ModelInfo.self, from: data)
+                {
+                    info = meta
+                }
             }
+
+            guard let modelType = info.type else { return nil }
+
+            // load coreml model
+            let compiledUrl = try MLModel.compileModel(at: fileURL)
+            let mlModel = try MLModel(contentsOf: compiledUrl)
+            let model: (any ImageProcessingModel)?
+
+            let config = info.config?.compactMapValues { $0.toRaw() } ?? [:]
+
+            switch modelType.lowercased() {
+                case "multiarray":
+                    model = MultiArrayModel(model: mlModel, config: config)
+                case "image":
+                    model = ImageModel(model: mlModel, config: config)
+                default:
+                    model = nil
+            }
+            return model
         }
-
-        guard let modelType = info.type else { return nil }
-
-        // load coreml model
-        let compiledUrl = try MLModel.compileModel(at: fileURL)
-        let mlModel = try MLModel(contentsOf: compiledUrl)
-        let model: ImageProcessingModel?
-
-        let config = info.config?.compactMapValues { $0.toRaw() } ?? [:]
-
-        switch modelType.lowercased() {
-            case "multiarray":
-                model = MultiArrayModel(model: mlModel, config: config)
-            case "image":
-                model = ImageModel(model: mlModel, config: config)
-            default:
-                model = nil
-        }
-        if let model {
-            imageModelCache[fileName] = model
-        }
-        return model
     }
 }

@@ -70,10 +70,16 @@ class ReaderPagedViewModel {
                     $0.toOld(sourceId: sourceId, chapterId: chapter.key, language: language)
                 }
         } else {
-            guard var sourcePages = try? await source?.getPageList(
-                manga: manga,
-                chapter: chapter
-            ) else {
+            // Fork: Coordinate foreground page list fetches through the shared concurrency limiter
+            guard
+                let source,
+                var sourcePages = try? await SourceExecutionCoordinator.shared.runForeground(operation: {
+                    try await source.getPageList(
+                        manga: manga,
+                        chapter: chapter
+                    )
+                })
+            else {
                 return []
             }
 

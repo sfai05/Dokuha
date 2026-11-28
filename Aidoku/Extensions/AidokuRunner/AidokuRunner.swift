@@ -15,33 +15,11 @@ extension InterpreterConfiguration {
                 LogManager.logger.log("[\(sourceId)] \(message)")
             },
             requestHandler: { originalRequest in
-                let request = if let url = originalRequest.url {
-                    await AidokuRunner.Source.modify(url: url, request: originalRequest)
-                } else {
-                    originalRequest
-                }
-
-                do {
-                    let (data, response) = try await URLSession.shared.data(for: request)
-
-                    let httpResponse = response as? HTTPURLResponse
-                    if let httpResponse {
-                        // check if cloudflare blocked the request
-                        if CloudflareHandler.shared.shouldHandle(response: httpResponse, data: data) {
-                            do {
-                                return try await CloudflareHandler.shared.handle(request: request)
-                            } catch let error as CloudflareHandler.HandleError {
-                                LogManager.logger.error("Failed to handle CloudFlare: \(error)")
-                                return (data, response)
-                            }
-                        }
-                    }
-
-                    return (data, response)
-                } catch {
-                    LogManager.logger.error("Error performing network request for \(sourceId): \(error)")
-                    throw error
-                }
+                // Fork: Enforce scoped timeouts and cooperative cancellation across AidokuRunner requests
+                try await SourceExecutionCoordinator.performNetworkRequest(
+                    sourceId: sourceId,
+                    originalRequest: originalRequest
+                )
             }
         )
     }

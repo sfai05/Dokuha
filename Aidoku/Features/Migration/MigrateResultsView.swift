@@ -148,13 +148,18 @@ extension MigrateResultsView {
             states[$0.identifier] = .running
         }
 
-        // sources freeze if we run too many tasks concurrently, so we limit it
-        let maxConcurrentTasks = 3
+        // Fork: Enforce shared concurrency budget across bulk searches
+        let maxConcurrentTasks = SourceExecutionCoordinator.shared.bulkSearchLimit
 
         nonisolated func search(for manga: AidokuRunner.Manga) async -> (MangaIdentifier, AidokuRunner.Manga?) {
             // check sources until a manga is found
             for source in targetSources {
-                let search = try? await source.getSearchMangaList(query: manga.title, page: 1, filters: [])
+                if Task.isCancelled {
+                    break
+                }
+                let search = try? await SourceExecutionCoordinator.shared.runBulkSearch {
+                    try await source.getSearchMangaList(query: manga.title, page: 1, filters: [])
+                }
                 if let newManga = search?.entries.first {
                     return (manga.identifier, newManga)
                 }
@@ -174,6 +179,10 @@ extension MigrateResultsView {
 
             var index = maxConcurrentTasks
             while let (key, result) = await group.next() {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
                 if index < selectedSeries.count {
                     // once a task completes, we can start a new one if there are still series left
                     let manga = selectedSeries[index]

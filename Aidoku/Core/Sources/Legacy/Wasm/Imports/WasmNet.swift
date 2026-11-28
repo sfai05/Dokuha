@@ -95,7 +95,6 @@ class WasmNet: WasmImports {
     var lastRequestTime: Date?
     var passedRequests: Int = 0
 
-    var storedResponse: WasmResponseObject?
     var userAgent: String?
 
     init(globalStore: WasmGlobalStore) {
@@ -158,36 +157,64 @@ extension WasmNet {
             return WasmResponseObject(statusCode: 429) // HTTP 429: too many requests
         }
 
-        guard let request = modifyRequest(urlRequest) else { return nil }
+        // Fork: Respect scoped task cancellation and shorter search timeouts
+        let cancellationToken = SourceCancellationScope.current
+        if cancellationToken?.isCancelled == true {
+            return WasmResponseObject(error: CancellationError())
+        }
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        guard var request = modifyRequest(urlRequest) else { return nil }
+        if let defaultTimeout = SourceCancellationScope.defaultRequestTimeout, request.timeoutInterval == 60 {
+            request.timeoutInterval = defaultTimeout
+        }
+
+        let completionState = RequestCompletionState()
+
+        let dataTask = URLSession.shared.dataTask(with: request) { [request] data, response, error in
             self.incrementRequest()
 
             if let httpResponse = response as? HTTPURLResponse, let data {
                 // check for cloudflare block
-                if CloudflareHandler.shared.shouldHandle(response: httpResponse, data: data) {
-                    Task {
+                if cancellationToken?.isCancelled != true, CloudflareHandler.shared.shouldHandle(response: httpResponse, data: data) {
+                    let cfTask = Task {
+                        let result: WasmResponseObject
                         do {
                             let (data, response) = try await CloudflareHandler.shared.handle(request: request)
-                            self.storedResponse = .init(data: data, response: response)
+                            result = .init(data: data, response: response)
                         } catch {
-                            self.storedResponse = .init(error: error)
+                            result = .init(error: error)
                         }
-                        self.semaphore.signal()
+                        if completionState.complete(with: result) {
+                            self.semaphore.signal()
+                        }
+                    }
+                    if !completionState.registerCloudflareTask(cfTask) {
+                        cfTask.cancel()
                     }
                     return
                 }
             }
 
-            self.storedResponse = WasmResponseObject(data: data, response: response, error: error)
-            self.semaphore.signal()
-        }.resume()
+            if completionState.complete(with: WasmResponseObject(data: data, response: response, error: error)) {
+                self.semaphore.signal()
+            }
+        }
+        dataTask.resume()
 
+        let cancelHandlerId = cancellationToken?.register {
+            dataTask.cancel()
+            let (shouldSignal, cfTask) = completionState.cancel()
+            cfTask?.cancel()
+            if shouldSignal {
+                self.semaphore.signal()
+            }
+        }
         self.semaphore.wait()
+        if let cancelHandlerId {
+            cancellationToken?.unregister(cancelHandlerId)
+        }
 
-        let response = storedResponse
-        storedResponse = nil
-        return response
+        return completionState.takeResponse()
     }
 
     func isRateLimited() -> Bool {
@@ -372,6 +399,51 @@ extension WasmNet {
                 }
             }
             return -1
+        }
+    }
+}
+
+// MARK: - Fork: Thread-safe one-shot request completion and Cloudflare cancellation state
+private final class RequestCompletionState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var completed = false
+    private var response: WasmResponseObject?
+    private var cloudflareTask: Task<Void, Never>?
+
+    func registerCloudflareTask(_ task: Task<Void, Never>) -> Bool {
+        lock.withLock {
+            guard !completed else { return false }
+            cloudflareTask = task
+            return true
+        }
+    }
+
+    func complete(with value: WasmResponseObject?) -> Bool {
+        lock.withLock {
+            guard !completed else { return false }
+            completed = true
+            response = value
+            cloudflareTask = nil
+            return true
+        }
+    }
+
+    func cancel() -> (shouldSignal: Bool, cloudflareTask: Task<Void, Never>?) {
+        lock.withLock {
+            guard !completed else { return (false, nil) }
+            completed = true
+            response = WasmResponseObject(error: CancellationError())
+            let task = cloudflareTask
+            cloudflareTask = nil
+            return (true, task)
+        }
+    }
+
+    func takeResponse() -> WasmResponseObject? {
+        lock.withLock {
+            let value = response
+            response = nil
+            return value
         }
     }
 }

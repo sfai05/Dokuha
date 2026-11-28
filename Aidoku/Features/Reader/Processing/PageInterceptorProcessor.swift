@@ -72,7 +72,14 @@ struct PageInterceptorProcessor: ImageProcessing {
             image: imageDescriptor
         )
 
-        let result = try await source.processPageImage(response: response, context: pageContext)
+        let result: AidokuRunner.PlatformImage?
+        do {
+            result = try await source.processPageImage(response: response, context: pageContext)
+        } catch {
+            // Fork: Release stored image descriptor even if page processing fails or cancels
+            try? await source.remove(value: imageDescriptor)
+            throw error
+        }
 
         try await source.remove(value: imageDescriptor)
 

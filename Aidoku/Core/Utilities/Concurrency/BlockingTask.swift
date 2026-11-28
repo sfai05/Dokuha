@@ -8,45 +8,91 @@
 import Foundation
 
 final class BlockingTask<T>: @unchecked Sendable {
-    let semaphore = DispatchSemaphore(value: 0)
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var completed = false
     private var result: T?
 
     init(block: @escaping @Sendable () async -> T) {
-        Task {
-            result = await block()
-            semaphore.signal()
+        Task.detached(priority: .userInitiated) {
+            let value = await block()
+            self.lock.withLock {
+                self.result = value
+                self.completed = true
+            }
+            self.semaphore.signal()
         }
     }
 
     func get() -> T {
-        if let result { return result }
+        let state = lock.withLock { (completed: completed, value: result) }
+        if state.completed {
+            return state.value!
+        }
+
         semaphore.wait()
-        return result!
+        // Fork: Re-signal so concurrent waiters never hang once the result is available
+        semaphore.signal()
+
+        return lock.withLock { result! }
     }
 }
 
 final class BlockingThrowingTask<T>: @unchecked Sendable {
-    let semaphore = DispatchSemaphore(value: 0)
-    private var result: T?
-    private var error: Error?
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var outcome: Result<T, Error>?
+    private var task: Task<Void, Never>?
 
-    init(block: @escaping @Sendable () async throws -> T) {
-        Task {
+    // Fork: Propagate cancellation token and timeout while polling caller Task cancellation in get()
+    init(
+        defaultTimeout: TimeInterval = 20,
+        block: @escaping @Sendable () async throws -> T
+    ) {
+        let createdTask = Task(priority: .userInitiated) {
+            let result: Result<T, Error>
             do {
-                result = try await block()
+                let value = try await SourceCancellationScope.withCancellation(defaultTimeout: defaultTimeout) {
+                    try await block()
+                }
+                result = .success(value)
             } catch {
-                self.error = error
+                result = .failure(error)
             }
-            semaphore.signal()
+            self.lock.withLock {
+                self.outcome = result
+                self.task = nil
+            }
+            self.semaphore.signal()
+        }
+        lock.withLock {
+            if outcome == nil {
+                task = createdTask
+            }
         }
     }
 
     func get() throws -> T {
-        if let result { return result }
-        semaphore.wait()
-        if let error {
-            throw error
+        if let outcome = lock.withLock({ outcome }) {
+            return try outcome.get()
         }
-        return result!
+        if Task.isCancelled {
+            lock.withLock({ task })?.cancel()
+            throw CancellationError()
+        }
+
+        while semaphore.wait(timeout: .now() + .milliseconds(50)) == .timedOut {
+            if let outcome = lock.withLock({ outcome }) {
+                semaphore.signal()
+                return try outcome.get()
+            }
+            if Task.isCancelled {
+                lock.withLock({ task })?.cancel()
+                throw CancellationError()
+            }
+        }
+        semaphore.signal()
+
+        return try lock.withLock { outcome! }.get()
     }
 }

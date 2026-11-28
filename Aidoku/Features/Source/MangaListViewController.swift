@@ -17,6 +17,8 @@ class MangaListViewController: MangaCollectionViewController {
     private var loaded = false
     private var nextPage = 1
     private var hasMore = true
+    // Fork: Track and cancel active page load tasks when popping or paginating
+    private var loadTask: Task<Void, Never>?
 
     init(
         source: AidokuRunner.Source,
@@ -30,6 +32,10 @@ class MangaListViewController: MangaCollectionViewController {
         self.title = title
     }
 
+    deinit {
+        loadTask?.cancel()
+    }
+
     override func configure() {
         super.configure()
         navigationItem.largeTitleDisplayMode = .never
@@ -39,9 +45,20 @@ class MangaListViewController: MangaCollectionViewController {
         super.viewWillAppear(animated)
         guard !loaded else { return }
         loaded = true
-        Task {
+        loadTask = Task {
             await loadEntries()
-            hideLoadingView()
+            if !Task.isCancelled {
+                hideLoadingView()
+            }
+            loadTask = nil
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isMovingFromParent {
+            loadTask?.cancel()
+            loadTask = nil
         }
     }
 }
@@ -51,8 +68,11 @@ extension MangaListViewController {
         do {
             errorView.hide()
 
-            let result = try await getEntries?(nextPage)
-            guard let result else { return }
+            let page = nextPage
+            let result = try await SourceExecutionCoordinator.shared.runForeground {
+                try await self.getEntries?(page)
+            }
+            guard let result, !Task.isCancelled else { return }
 
             let newBookmarks = await CoreDataManager.shared.container.performBackgroundTask { context in
                 var items: Set<String> = []
@@ -64,6 +84,7 @@ extension MangaListViewController {
                 }
                 return items
             }
+            guard !Task.isCancelled else { return }
             bookmarkedItems.formUnion(newBookmarks)
 
             hasMore = result.hasNextPage
@@ -71,6 +92,9 @@ extension MangaListViewController {
             nextPage += 1
             updateDataSource()
         } catch {
+            if Task.isCancelled || error is CancellationError {
+                return
+            }
             errorView.setError(error)
             errorView.show()
         }
@@ -84,9 +108,10 @@ extension MangaListViewController {
         willDisplay cell: UICollectionViewCell,
         forItemAt indexPath: IndexPath
     ) {
-        if indexPath.row == entries.count - 1 && hasMore {
-            Task {
+        if indexPath.row == entries.count - 1 && hasMore && loadTask == nil {
+            loadTask = Task {
                 await loadEntries()
+                loadTask = nil
             }
         }
     }
