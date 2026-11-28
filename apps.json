@@ -31,6 +31,16 @@
       "versions": [
         {
           "version": "0.9",
+          "buildVersion": "110",
+          "date": "2026-11-28T18:25:24Z",
+          "localizedDescription": "What's Changed\n• docs: rewrite README with point-by-point fork highlights and screenshots by @sfai05 in https://github.com/sfai05/Dokuha/pull/47\n• chore: update repository URLs for sfai05/Dokuha and simplify release naming by @sfai05 in https://github.com/sfai05/Dokuha/pull/48\n\nFull Changelog: https://github.com/sfai05/Dokuha/compare/v0.9-dokuha.109...v0.9.110",
+          "downloadURL": "https://github.com/sfai05/Dokuha/releases/download/v0.9.110/Dokuha-v0.9.110.ipa",
+          "size": 15021224,
+          "minOSVersion": "15.0",
+          "sha256": "7a6f3e0df91231c9b2828454d10dc5db7e8db966a3edd2577bafbecb5f7186da"
+        },
+        {
+          "version": "0.9",
           "buildVersion": "109",
           "date": "2026-11-28T15:35:19Z",
           "localizedDescription": "Adds Dokuha's custom Light, Dark, and Tinted monochrome manga screentone app icon alongside Library UI and Filter & Sort refinements:\n\n• New Light, Dark, and Tinted monochrome manga screentone app icon (\"読破！\" with \"ドク\"/\"ハ\" furigana) and opaque sRGB SideStore/AltStore fallback PNGs (#45)\n• Polish Library UI: hide redundant in-library search bar, add non-overlapping active filter chips stack with horizontal edge fade, strengthen cover title contrast scrim, and add iOS 26 floating tab bar bottom clearance (#30, #32, #36, #38)\n• Improve Library Filter & Sort sheet hierarchy, live match count, contrast-aware pill/chip foregrounds, Dynamic Type updates, and regular-width iPad popover presentation (#34, #40, #42)\n• Center Library empty and locked state views cleanly within safe area bounds (#44)",
