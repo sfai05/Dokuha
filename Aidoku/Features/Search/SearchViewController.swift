@@ -171,7 +171,7 @@ class SearchViewController: UIViewController {
         }
 
         searchController.hidesNavigationBarDuringPresentation = true
-        // Fork: Keep search bar expanded on scroll and prevent active-search safe-area overlap
+        // Fork: Override upstream true above without editing upstream lines
         configureForkSearchBarPresentation()
         searchController.searchBar.delegate = self
 
