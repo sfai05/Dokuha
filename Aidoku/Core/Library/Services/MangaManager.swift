@@ -719,26 +719,20 @@ extension MangaManager {
             return await LocalFileManager.shared.setCover(for: manga.key, image: cover)
         }
 
-        // upload cover image to Documents/Covers/id.png
+        // Fork: Optimize local custom covers before persisting to Documents/Covers
+        guard let encoded = CoverImageOptimizer.optimize(cover) else {
+            return nil
+        }
+
         let documentsDirectory = FileManager.default.documentDirectory
         let targetDirectory = documentsDirectory.appendingPathComponent("Covers")
-        let ext = if #available(iOS 17.0, *) {
-            "heic"
-        } else {
-            "png"
-        }
-        var targetUrl = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+        var targetUrl = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(encoded.fileExtension)
         while targetUrl.exists {
-            targetUrl = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+            targetUrl = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(encoded.fileExtension)
         }
         targetDirectory.createDirectory()
         do {
-            let data = if #available(iOS 17.0, *) {
-                cover.heicData()
-            } else {
-                cover.pngData()
-            }
-            try data?.write(to: targetUrl)
+            try encoded.data.write(to: targetUrl, options: .atomic)
         } catch {
             LogManager.logger.error("MangaManager.setMangaCover: \(error.localizedDescription)")
             return nil

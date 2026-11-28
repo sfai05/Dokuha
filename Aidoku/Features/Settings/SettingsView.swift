@@ -17,6 +17,7 @@ struct SettingsView: View {
 
     @State private var searchText: String = ""
     @State private var searchResult: SettingSearchResult?
+    @State private var isCalculatingCoverCacheSize = false
 
     @EnvironmentObject private var path: NavigationCoordinator
 
@@ -214,6 +215,29 @@ extension SettingsView {
                 ) {
                     Task {
                         await self.clearNetworkCache()
+                    }
+                }
+            // Fork: Clear image/cover cache and orphaned local covers while keeping cookies/logins
+            case "Advanced.clearCoverCache":
+                guard !isCalculatingCoverCacheSize else { return }
+                isCalculatingCoverCacheSize = true
+                Task { @MainActor in
+                    defer { isCalculatingCoverCacheSize = false }
+                    let totalCacheSize = await CoverCacheManager.totalCoverCacheSize()
+                    let message = ForkL10n.string("ADVANCED_CLEAR_COVER_CACHE_TEXT")
+                        + "\n\n"
+                        + String(
+                            format: NSLocalizedString("CACHE_SIZE_%@"),
+                            ByteCountFormatter.string(fromByteCount: totalCacheSize, countStyle: .file)
+                        )
+
+                    confirmAction(
+                        title: ForkL10n.string("ADVANCED_CLEAR_COVER_CACHE"),
+                        message: message
+                    ) {
+                        Task {
+                            await CoverCacheManager.clearCoverCache()
+                        }
                     }
                 }
             case "Advanced.clearReadHistory":

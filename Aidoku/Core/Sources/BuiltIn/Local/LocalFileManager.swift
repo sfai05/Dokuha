@@ -201,7 +201,6 @@ extension LocalFileManager {
 
 extension LocalFileManager {
     // add a new file to the local files source
-    // swiftlint:disable:next cyclomatic_complexity
     func uploadFile(
         from url: URL,
         // if the file already exists, skip uploading it to avoid duplicates
@@ -355,41 +354,26 @@ extension LocalFileManager {
             }
         }
 
-        let coverURL: URL?
-        if let mangaCoverImage {
-            // save provided cover image to manga folder
-            let coverFileName = "cover.png"
-            let newCoverURL = mangaFolder.appendingPathComponent(coverFileName)
-            do {
-                if newCoverURL.exists {
-                    try fileManager.removeItem(at: newCoverURL)
-                }
-                try mangaCoverImage.pngData()?.write(to: newCoverURL)
-                coverURL = newCoverURL
-            } catch {
-                throw LocalFileManagerError.fileCopyFailed
-            }
-        } else if mangaId == nil {
-            // copy first page image to use as cover image
-            let firstImageEntry = pageEntries.first(where: { LocalFileManager.allowedImageExtensions.contains($0.path.lowercased()) })
-            if let firstImageEntry {
-                let coverExt = (firstImageEntry.path as NSString).pathExtension
-                let coverFileName = "cover.\(coverExt)"
-                let newCoverURL = mangaFolder.appendingPathComponent(coverFileName)
-                do {
-                    if newCoverURL.exists {
-                        try? fileManager.removeItem(at: newCoverURL)
-                    }
-                    _ = try archive.extract(firstImageEntry, to: newCoverURL)
-                    coverURL = newCoverURL
-                } catch {
-                    throw LocalFileManagerError.fileCopyFailed
-                }
-            } else {
-                coverURL = nil
-            }
+        let hasExistingSeries = await LocalFileDataManager.shared.hasSeries(id: resolvedMangaId)
+        let firstImageEntry: Entry? = if mangaCoverImage == nil, mangaId == nil {
+            pageEntries.first(where: { LocalFileManager.allowedImageExtensions.contains($0.path.lowercased()) })
         } else {
-            coverURL = nil
+            nil
+        }
+        let coverURL: URL?
+        do {
+            coverURL = try saveCoverForUpload(
+                archive: archive,
+                firstImageEntry: firstImageEntry,
+                mangaCoverImage: mangaCoverImage,
+                mangaFolder: mangaFolder,
+                hasExistingSeries: hasExistingSeries
+            )
+        } catch {
+            if !skipUpload {
+                try? fileManager.removeItem(at: destURL)
+            }
+            throw error
         }
 
         // create the objects in db
@@ -439,34 +423,121 @@ extension LocalFileManager {
 
 extension LocalFileManager {
     func setCover(for mangaKey: String, image: PlatformImage) async -> String? {
-        let mangaData = await LocalFileDataManager.shared.fetchLocalSeries(id: mangaKey)
-
-        // remove the cover image file if it exists
-        if let cover = mangaData?.cover, let url = URL(string: cover) {
-            let fileURL = url.toAidokuFileUrl() ?? url
-            if fileURL.isFileURL {
-                fileURL.removeItem()
-            }
+        // Fork: Optimize local manga cover before persisting and replacing stale cover files
+        guard let encoded = CoverImageOptimizer.optimize(image) else {
+            return nil
         }
+        let mangaData = await LocalFileDataManager.shared.fetchLocalSeries(id: mangaKey)
 
         // upload the new cover
         let fileManager = FileManager.default
         let localFolder = fileManager.documentDirectory.appendingPathComponent("Local", isDirectory: true)
         let mangaFolder = localFolder.appendingPathComponent(mangaKey, isDirectory: true)
-        let coverFileName = "cover.png"
+        mangaFolder.createDirectory()
+        let coverFileName = "cover.\(encoded.fileExtension)"
         let newCoverURL = mangaFolder.appendingPathComponent(coverFileName)
         do {
-            try image.pngData()?.write(to: newCoverURL)
+            try encoded.data.write(to: newCoverURL, options: .atomic)
         } catch {
             LogManager.logger.error("Failed to write cover image for manga \(mangaKey): \(error)")
             return nil
         }
 
-        // set cover image in coredata
-        return await CoreDataManager.shared.setCover(
+        // set cover image in coredata before deleting stale cover files or evicting cache
+        let previousCover = await CoreDataManager.shared.setCover(
             mangaId: .init(sourceKey: LocalSourceRunner.sourceKey, mangaKey: mangaKey),
             coverUrl: newCoverURL.toAidokuImageUrl()?.absoluteString
         )
+
+        CoverCacheManager.evictCachedCover(at: newCoverURL)
+        removeExistingCovers(in: mangaFolder, exceptFileName: coverFileName)
+        if let cover = previousCover ?? mangaData?.cover, let url = URL(string: cover) {
+            let fileURL = url.toAidokuFileUrl() ?? url
+            if fileURL.isFileURL,
+               fileURL.resolvingSymlinksInPath().standardizedFileURL.path != newCoverURL.resolvingSymlinksInPath().standardizedFileURL.path {
+                CoverCacheManager.evictCachedCover(at: fileURL)
+                fileURL.removeItem()
+            }
+        }
+
+        return previousCover
+    }
+
+    private func saveCoverForUpload(
+        archive: Archive,
+        firstImageEntry: Entry?,
+        mangaCoverImage: PlatformImage?,
+        mangaFolder: URL,
+        hasExistingSeries: Bool
+    ) throws(LocalFileManagerError) -> URL? {
+        if let mangaCoverImage {
+            let encodedCover = CoverImageOptimizer.optimize(mangaCoverImage)
+                ?? mangaCoverImage.pngData().map { CoverImageOptimizer.EncodedCover(data: $0, fileExtension: "png") }
+            guard let encodedCover else {
+                return nil
+            }
+            let coverFileName = "cover.\(encodedCover.fileExtension)"
+            let newCoverURL = mangaFolder.appendingPathComponent(coverFileName)
+            do {
+                try encodedCover.data.write(to: newCoverURL, options: .atomic)
+                if !hasExistingSeries {
+                    removeExistingCovers(in: mangaFolder, exceptFileName: coverFileName)
+                }
+                return newCoverURL
+            } catch {
+                throw LocalFileManagerError.fileCopyFailed
+            }
+        }
+
+        guard let firstImageEntry else {
+            return nil
+        }
+
+        let fileManager = FileManager.default
+        let coverExt = (firstImageEntry.path as NSString).pathExtension
+        let coverFileName = "cover.\(coverExt)"
+        let newCoverURL = mangaFolder.appendingPathComponent(coverFileName)
+        do {
+            if newCoverURL.exists {
+                try? fileManager.removeItem(at: newCoverURL)
+            }
+            _ = try archive.extract(firstImageEntry, to: newCoverURL)
+        } catch {
+            throw LocalFileManagerError.fileCopyFailed
+        }
+
+        // Compress static covers while keeping animated GIFs untouched (non-GIF animated frames flatten to first frame).
+        if coverExt.lowercased() != "gif",
+           let extractedImage = PlatformImage(contentsOfFile: newCoverURL.path),
+           let encoded = CoverImageOptimizer.optimize(extractedImage) {
+            let optimizedName = "cover.\(encoded.fileExtension)"
+            let optimizedURL = mangaFolder.appendingPathComponent(optimizedName)
+            do {
+                try encoded.data.write(to: optimizedURL, options: .atomic)
+                if !hasExistingSeries {
+                    removeExistingCovers(in: mangaFolder, exceptFileName: optimizedName)
+                } else if optimizedURL.standardizedFileURL.path != newCoverURL.standardizedFileURL.path {
+                    try? fileManager.removeItem(at: newCoverURL)
+                }
+                return optimizedURL
+            } catch {
+                LogManager.logger.error("Failed to write optimized local cover: \(error.localizedDescription)")
+                return newCoverURL
+            }
+        }
+        return newCoverURL
+    }
+
+    private func removeExistingCovers(in mangaFolder: URL, exceptFileName: String? = nil) {
+        let fileManager = FileManager.default
+        for ext in Self.allowedImageExtensions {
+            let fileName = "cover.\(ext)"
+            guard fileName != exceptFileName else { continue }
+            let coverURL = mangaFolder.appendingPathComponent(fileName)
+            if coverURL.exists {
+                try? fileManager.removeItem(at: coverURL)
+            }
+        }
     }
 }
 
