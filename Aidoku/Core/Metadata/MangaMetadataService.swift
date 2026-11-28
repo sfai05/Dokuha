@@ -346,24 +346,19 @@ private extension MangaMetadataService {
     }
 
     static func writeCoverImage(_ image: UIImage) throws -> (aidokuURLString: String, fileURL: URL) {
+        // Fork: Optimize persisted custom covers before writing to Documents/Covers
+        guard let encoded = CoverImageOptimizer.optimize(image) else {
+            throw MetadataSaveError.coverWriteFailed
+        }
         let targetDirectory = FileManager.default.documentDirectory.appendingPathComponent("Covers", isDirectory: true)
-        let ext = if #available(iOS 17.0, *) { "heic" } else { "png" }
-        var targetURL = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+        var targetURL = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(encoded.fileExtension)
         while targetURL.exists {
-            targetURL = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+            targetURL = targetDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(encoded.fileExtension)
         }
         targetDirectory.createDirectory()
 
-        let data: Data? = if #available(iOS 17.0, *) {
-            image.heicData() ?? image.pngData()
-        } else {
-            image.pngData()
-        }
-        guard let data else {
-            throw MetadataSaveError.coverWriteFailed
-        }
         do {
-            try data.write(to: targetURL, options: .atomic)
+            try encoded.data.write(to: targetURL, options: .atomic)
         } catch {
             throw MetadataSaveError.coverWriteFailed
         }

@@ -277,3 +277,7 @@
 "LIBRARY_REMOVE_FILTER_CHIP_A11Y_FORMAT" = "移除 %@ 篩選條件";
 "LIBRARY_FILTER_RESULT_SINGLE" = "1 部作品";
 "LIBRARY_FILTER_RESULTS_COUNT_FORMAT" = "%d 部作品";
+
+/* Cover Cache & Storage */
+"ADVANCED_CLEAR_COVER_CACHE" = "清除封面快取";
+"ADVANCED_CLEAR_COVER_CACHE_TEXT" = "這將清除已快取的封面與漫畫圖片以及未使用的本機封面檔案。您的 Cookie、登入狀態、使用中的自訂封面與已下載章節皆會保留。";

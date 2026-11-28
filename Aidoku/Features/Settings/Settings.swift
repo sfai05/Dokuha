@@ -869,6 +869,12 @@ extension Settings {
                     title: NSLocalizedString("CLEAR_NETWORK_CACHE"),
                     value: .button(.init())
                 ),
+                // Fork: Clear image/cover cache without wiping cookies or WebView sessions
+                .init(
+                    key: "Advanced.clearCoverCache",
+                    title: ForkL10n.string("ADVANCED_CLEAR_COVER_CACHE"),
+                    value: .button(.init())
+                ),
                 .init(
                     key: "Advanced.clearReadHistory",
                     title: NSLocalizedString("CLEAR_READ_HISTORY"),

@@ -216,6 +216,26 @@ extension SettingsView {
                         await self.clearNetworkCache()
                     }
                 }
+            // Fork: Clear image/cover cache and orphaned local covers while keeping cookies/logins
+            case "Advanced.clearCoverCache":
+                Task {
+                    let totalCacheSize = await CoverCacheManager.totalCoverCacheSize()
+                    let message = ForkL10n.string("ADVANCED_CLEAR_COVER_CACHE_TEXT")
+                        + "\n\n"
+                        + String(
+                            format: NSLocalizedString("CACHE_SIZE_%@"),
+                            ByteCountFormatter.string(fromByteCount: totalCacheSize, countStyle: .file)
+                        )
+
+                    confirmAction(
+                        title: ForkL10n.string("ADVANCED_CLEAR_COVER_CACHE"),
+                        message: message
+                    ) {
+                        Task {
+                            await CoverCacheManager.clearCoverCache()
+                        }
+                    }
+                }
             case "Advanced.clearReadHistory":
                 confirmAction(
                     title: NSLocalizedString("CLEAR_READ_HISTORY"),

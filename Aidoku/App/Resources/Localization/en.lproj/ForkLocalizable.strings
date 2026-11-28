@@ -277,3 +277,7 @@
 "LIBRARY_REMOVE_FILTER_CHIP_A11Y_FORMAT" = "Remove %@ filter";
 "LIBRARY_FILTER_RESULT_SINGLE" = "1 title";
 "LIBRARY_FILTER_RESULTS_COUNT_FORMAT" = "%d titles";
+
+/* Cover Cache & Storage */
+"ADVANCED_CLEAR_COVER_CACHE" = "Clear Cover Cache";
+"ADVANCED_CLEAR_COVER_CACHE_TEXT" = "This will clear cached cover and reader images as well as unused local cover files. Your cookies, logins, active custom covers, and downloads will be kept.";
