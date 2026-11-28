@@ -66,7 +66,7 @@ class TestUpdateSideStoreSource(unittest.TestCase):
         self.assertEqual(data["identifier"], "io.github.sfai05.dokuha.source")
         self.assertEqual(
             data["sourceURL"],
-            "https://raw.githubusercontent.com/sfai05/Aidoku/altstore/apps.json",
+            "https://raw.githubusercontent.com/sfai05/Dokuha/altstore/apps.json",
         )
         self.assertEqual(data["featuredApps"], ["io.github.sfai05.Dokuha"])
         app = data["apps"][0]
@@ -111,7 +111,7 @@ class TestUpdateSideStoreSource(unittest.TestCase):
             "## What's New\n"
             "![Build Status](https://img.shields.io/badge/build-passing-blue)\n"
             "- Added **blue** icon (`#1F6BFF`)\n"
-            "- See [Release](https://github.com/sfai05/Aidoku)\n"
+            "- See [Release](https://github.com/sfai05/Dokuha)\n"
         )
         plain = updater.markdown_to_plain_text(raw)
         self.assertEqual(
@@ -119,7 +119,7 @@ class TestUpdateSideStoreSource(unittest.TestCase):
             "What's New\n"
             "Build Status\n"
             "• Added blue icon (\"#1F6BFF\")\n"
-            "• See Release (https://github.com/sfai05/Aidoku)",
+            "• See Release (https://github.com/sfai05/Dokuha)",
         )
         self.assertNotIn("!", plain)
 
@@ -272,7 +272,7 @@ class TestUpdateSideStoreSource(unittest.TestCase):
                     "--ipa",
                     ipa_path,
                     "--download-url",
-                    "https://github.com/sfai05/Aidoku/releases/download/v0.9-dokuha.105/Dokuha-v0.9-dokuha.105.ipa",
+                    "https://github.com/sfai05/Dokuha/releases/download/v0.9-dokuha.105/Dokuha-v0.9-dokuha.105.ipa",
                     "--date",
                     "2026-11-27T12:00:00Z",
                     "--notes-file",
