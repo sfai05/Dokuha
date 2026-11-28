@@ -34,7 +34,7 @@
 
 - Replaces iCloud / CloudKit (`NSPersistentCloudKitContainer`) with an open, inspectable **PocketBase Sync Engine** behind a `SyncStorageProvider` protocol abstraction.
 - Wraps Aidoku's backup payload in gzip-compressed `SyncEnvelope` snapshots with optimistic `revision` locking, SHA-256 checksum verification, lightweight deletion tombstones, and a non-destructive background smart merge (newest `dateRead` wins for reading history; union + tombstone reconciliation for library entries, categories, tracker links, and `EditedKeys`).
-- Runs quietly with battery-friendly triggers: 60-second default change debounce (configurable from `5` to `120` seconds), automatic pull when returning to the foreground, lock-screen / background `UIBackgroundTask` flush, and pending-state flush on termination.
+- Runs quietly with battery-friendly triggers: 60-second default change debounce (choose `5`, `15`, `30`, `60`, or `120` seconds), automatic pull when returning to the foreground, lock-screen / background `UIBackgroundTask` flush, and pending-state flush on termination.
 - Uses security-first defaults: daily sync signs in with a regular PocketBase `users` account stored strictly in iOS Keychain, enforces owner-scoped API rules (`@request.auth.id != "" && owner = @request.auth.id`), keeps safe app settings sync off by default, and strips sensitive keys (`login`, `password`, `token`, `auth`, `cookie`) even when enabled.
 
 ### Sync Dashboard, Setup Wizard & Recovery Tools
@@ -95,7 +95,7 @@
 ### Core Aidoku Features
 
 - No ads
-- Local file reading (CBZ / CBR)
+- Local file reading (CBZ)
 - Built-in reading service providers (Komga, Kavita, Suwayomi)
 - WASM external source system
 - Offline chapter downloads
