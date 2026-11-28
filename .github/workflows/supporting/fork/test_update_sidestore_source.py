@@ -132,7 +132,7 @@ class TestUpdateSideStoreSource(unittest.TestCase):
             "buildVersion": "101",
             "date": "2026-11-27T12:00:00Z",
             "localizedDescription": "Initial release",
-            "downloadURL": "https://example.com/Dokuha-v0.9-dokuha.101.ipa",
+            "downloadURL": "https://example.com/Dokuha-v0.9.101.ipa",
             "size": 12345,
             "minOSVersion": "15.0",
         }
@@ -147,7 +147,7 @@ class TestUpdateSideStoreSource(unittest.TestCase):
             "buildVersion": "102",
             "date": "2026-11-28T09:00:00Z",
             "localizedDescription": "Updated release",
-            "downloadURL": "https://example.com/Dokuha-v0.9-dokuha.102.ipa",
+            "downloadURL": "https://example.com/Dokuha-v0.9.102.ipa",
             "size": 23456,
             "minOSVersion": "15.0",
         }
@@ -166,7 +166,7 @@ class TestUpdateSideStoreSource(unittest.TestCase):
             "buildVersion": "103",
             "date": "2026-11-29T10:00:00Z",
             "localizedDescription": "Re-built release",
-            "downloadURL": "https://example.com/Dokuha-v0.9-dokuha.102.ipa",
+            "downloadURL": "https://example.com/Dokuha-v0.9.102.ipa",
             "size": 24000,
             "minOSVersion": "15.0",
         }
@@ -184,7 +184,7 @@ class TestUpdateSideStoreSource(unittest.TestCase):
             "buildVersion": "100",
             "date": "2026-11-26T08:00:00Z",
             "localizedDescription": "Older release",
-            "downloadURL": "https://example.com/Dokuha-v0.9-dokuha.100.ipa",
+            "downloadURL": "https://example.com/Dokuha-v0.9.100.ipa",
             "size": 11111,
             "minOSVersion": "15.0",
         }
@@ -226,7 +226,7 @@ class TestUpdateSideStoreSource(unittest.TestCase):
             "buildVersion": "107",
             "date": "2026-11-28T01:00:00Z",
             "localizedDescription": "Dokuha release",
-            "downloadURL": "https://example.com/Dokuha-v0.9-dokuha.107.ipa",
+            "downloadURL": "https://example.com/Dokuha-v0.9.107.ipa",
             "size": 15400000,
             "minOSVersion": "15.0",
         }
@@ -272,7 +272,7 @@ class TestUpdateSideStoreSource(unittest.TestCase):
                     "--ipa",
                     ipa_path,
                     "--download-url",
-                    "https://github.com/sfai05/Dokuha/releases/download/v0.9-dokuha.105/Dokuha-v0.9-dokuha.105.ipa",
+                    "https://github.com/sfai05/Dokuha/releases/download/v0.9.105/Dokuha-v0.9.105.ipa",
                     "--date",
                     "2026-11-27T12:00:00Z",
                     "--notes-file",
